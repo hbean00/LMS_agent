@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import ntpath
 import os
 import shlex
 import shutil
@@ -58,7 +59,7 @@ def _windows_browser(reg=_reg, exists=Path.is_file) -> Path | None:
     for exe in _WIN_EXES:
         for root in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
             found.append(_exe_of(reg(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + exe)))
-    return next((p for p in found if p is not None and p.name.lower() in _WIN_EXES and exists(p)), None)
+    return next((p for p in found if p is not None and ntpath.basename(str(p)).lower() in _WIN_EXES and exists(p)), None)
 
 
 def app_command(url: str, platform: str | None = None) -> list[str] | None:
