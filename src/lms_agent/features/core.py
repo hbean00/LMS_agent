@@ -75,12 +75,20 @@ def base_state(app, ctx) -> dict:
         "app_version": __version__, "now": iso(now_local()), "demo": app.demo,
         "configured": is_configured(app.cfg), "canvas_url": app.cfg.get("canvas_url"),
         "last_sync": d.get("last_sync"), "syncing": app.syncing, "sync_error": app.sync_error,
+        "sync_retrying": app.sync_retrying,
         "report": d.get("report"),
         "settings": _settings_view(d["settings"]),
         "semester": semester(ctx), "courses": courses(ctx), "items": items(ctx),
         "runs": list(reversed((d.get("runs") or [])[-10:])),   # 최근 실행 기록, 최신 먼저
         "last_export": (d.get("last_export") or {}).get("at"),
     }
+
+
+@router.route("GET", r"/api/ping", auth=False)
+def ping(app, query):
+    """이미 켜진 우리 앱인지(server.already_running). 개인정보 없이 이름·버전·데이터 폴더 해시만."""
+    from ..server import home_key
+    return {"app": "lms-agent", "version": __version__, "home": home_key(app.home)}
 
 
 @router.route("GET", r"/api/state")

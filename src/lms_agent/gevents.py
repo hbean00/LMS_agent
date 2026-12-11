@@ -256,6 +256,7 @@ def fetch(link, store, now: datetime | None = None) -> dict:
     lo, hi = window_range(now)
     tz = now.tzinfo
     managed = _managed(link)
+    cal = None
     try:
         cal = link.calendar()
         cals = []
@@ -290,7 +291,7 @@ def fetch(link, store, now: datetime | None = None) -> dict:
         if e.status == 401:
             msg = str(e)
             if "다시 연결" in msg:
-                link.drop_tokens(store)   # 연결이 끊김(구글 반영과 같은 처리) — 가져온 일정도 지운다
+                link.drop_tokens(store, used=cal)   # 연결이 끊김(구글 반영과 같은 처리) — 가져온 일정도 지운다
         elif e.status == 403 and e.reason not in _RATE:
             msg = READ_DENIED
             link.mark_read_denied()

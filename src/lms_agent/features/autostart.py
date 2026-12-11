@@ -13,6 +13,7 @@ import threading
 
 from .. import autostart
 from ..api import ApiError, router
+from .background import cached_status, forget_status
 
 OPEN_KEY = "autostart_open_browser"
 
@@ -30,9 +31,19 @@ def attach(app, options):
     app.autostart_supported = (fake is not None) or (autostart.supported() and not app.demo)
     if app.autostart_supported and fake is None:
         try:
-            app.autostart.refresh(open_browser_of(app))
+            if not app.autostart.refresh(open_browser_of(app)):   # 스크립트가 없다 — 등록이 남아 있는지는 따로 묻는다(켜기를 늦추지 않게)
+                threading.Thread(target=_repair, args=(app,), name="autostart-repair", daemon=True).start()
         except OSError:
             pass
+
+
+def _repair(app) -> None:
+    """실행 스크립트가 없는데 등록이 남아 있으면 다시 만든다(계약 30-4)."""
+    try:
+        if app.autostart.repair(open_browser_of(app)):
+            forget_status(app)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
 
 
 @router.state_section("autostart")
@@ -42,7 +53,7 @@ def autostart_state(app, ctx):
         return {"supported": False, "enabled": False, "open_browser": ob, "how": None, "command": None, "error": None}
     err = None
     try:
-        enabled = bool(app.autostart.status()["enabled"])
+        enabled = bool(cached_status(app, "app", app.autostart.status)["enabled"])
     except (OSError, ValueError, subprocess.SubprocessError) as e:   # schtasks가 없거나 응답이 이상할 때
         enabled, err = False, f"자동 실행 등록 상태를 확인하지 못했어요: {e}"
     return {"supported": True, "enabled": enabled, "open_browser": ob, "how": app.autostart.kind,
@@ -60,6 +71,7 @@ def set_autostart(app, body):
     ob = body.get("open_browser", open_browser_of(app))
     if not isinstance(ob, bool):
         raise ApiError(400, "open_browser는 true 또는 false여야 해요")
+    forget_status(app)
     try:
         if enabled:
             app.autostart.enable(ob)

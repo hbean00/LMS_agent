@@ -1549,7 +1549,8 @@ _cap("app.mascot_folder", "app", "내 캐릭터 그림 폴더 열기", ("POST", 
 def _google_ready(app, read: bool = False) -> None:
     g = getattr(app, "google", None)
     if not (g and g.available and g.connected):
-        raise ValueError("구글 캘린더가 연결돼 있지 않아요. 설정 → 구글 캘린더에서 먼저 직접 연결해 주세요")
+        raise ValueError(getattr(g, "blocked", None)
+                         or "구글 캘린더가 연결돼 있지 않아요. 설정 → 구글 캘린더에서 먼저 직접 연결해 주세요")
     if read and not g.read_granted:
         raise ValueError("다른 일정을 읽을 권한이 아직 없어요. 설정 → 구글 캘린더에서 직접 허락해 주세요(구글 동의는 사용자가 해요)")
 

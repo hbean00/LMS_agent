@@ -16,6 +16,8 @@ from .ics import validate_ics
 from .store import Store
 from .timeutil import parse_iso
 
+STARTUP_RETRY = (15, 30, 60, 180, 600, 1800)   # 켤 때 첫 동기화가 인터넷 문제로 실패하면 다시 하는 간격(초)
+
 METHOD = {"email": "이메일", "lms": "LMS", "paper": "종이", "unknown": "확인 필요"}
 
 
@@ -54,17 +56,25 @@ def _run_server(app, port: int, open_browser: bool) -> None:
 
 def cmd_serve(args) -> None:
     from . import updater
+    from .features.background import start_open_sync
     from .features.update import start_background_checks
-    from .server import App
+    from .server import App, already_running
 
     home = data_dir()
+    if already_running(home, args.port):     # 로그인할 때 창 없이 켜진 앱이 있다 — 하나 더 켜지 않는다(계약 30-6)
+        url = f"http://127.0.0.1:{args.port}/"
+        _out(f"LMS Agent가 이미 켜져 있어요: {url}")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
     store = _store(home)
     up = updater.Updater(store, home)
     up.startup_cleanup()            # 지난 업데이트가 남긴 옛 실행 파일(.old) 지우기
     if up.auto_update_at_start(out=_out):   # 설정에서 켰을 때만(exe·pip). 적용하면 새 버전으로 다시 켜져 돌아오지 않는다
         return
     app = App(store, home)
-    app.sync_in_background()  # 켤 때마다 바뀐 곳만 확인한다
+    app.sync_in_background(retry=STARTUP_RETRY)  # 켤 때마다 바뀐 곳만 확인한다(로그인 직후 인터넷이 없으면 다시)
+    start_open_sync(app)            # 켜 둔 동안 정해 둔 간격(기본 3시간)마다 다시
     start_background_checks(app)    # 새 버전 확인은 하루 한 번(설정에서 끌 수 있음, 계약 19장)
     _run_server(app, args.port, not args.no_browser)
 
@@ -202,6 +212,39 @@ def _toast_briefing(store) -> bool:
     return True
 
 
+def _push_google(home: Path, store: Store, background: bool) -> bool:
+    """구글 캘린더에 반영(연결돼 있을 때만). 실패했으면 False. 왜 건너뛰었는지도 적는다(background.log)."""
+    from .config import google_client
+    from .gcal import GoogleError
+    from .gsync import CLIENT_MISSING, GoogleLink, never_synced
+
+    cfg = load_config(home)      # 동기화하는 사이 앱이 다시 연결·로그아웃했을 수 있다
+    link = GoogleLink(cfg, home, google_client((cfg.get("google") or {}).get("client")))
+    if link.problem == "client_missing":
+        _out(f"  구글 반영 건너뜀: {CLIENT_MISSING}. .env를 {home} 폴더에 두거나 앱을 한 번 직접 열어 주세요")
+        return True
+    link.remember_client()
+    if link.connected and never_synced(store):
+        _out("  구글: 아직 동기화한 적이 없어 건너뜀")
+        return True
+    try:
+        g = link.push(store)
+    except (GoogleError, OSError) as e:      # OSError: 앱이 반영하는 중이라 기다리다 시간 초과 등
+        _out(f"  구글 반영 실패: {e}")
+        if background and link.problem == "lost" and store.data["settings"].get("notify", True):
+            from .notify import toast   # 끊긴 뒤로는 연결이 없어 다시 알리지 않는다
+            toast("LMS Agent · 구글 캘린더 연결이 끊겼어요", "앱의 설정 → 구글 캘린더에서 다시 연결하면 밀린 일정도 함께 들어가요")
+        return False
+    if g is None:
+        _out("  구글: 연결이 끊긴 상태(건너뜀) — 앱의 설정에서 다시 연결해 주세요" if link.problem == "lost"
+             else "  구글: 연결 안 됨(건너뜀)")
+        return True
+    _out(f"  구글: 신규 {g['created']} · 수정 {g['updated']} · 삭제 {g['deleted']} · 그대로 {g['unchanged']}")
+    for e in g["errors"][:3]:
+        _out(f"  경고: {e}")
+    return True
+
+
 def cmd_sync(args) -> None:
     home = data_dir()
     cfg = load_config(home)
@@ -219,6 +262,8 @@ def cmd_sync(args) -> None:
         return
     except (CanvasError, TimeoutError) as e:
         _out(f"[{stamp}] 동기화 실패: {e}")
+        if args.push:            # Canvas가 안 돼도 그동안의 결정은 구글에 반영한다
+            _push_google(home, store, args.background)
         sys.exit(1)
     _out(f"[{stamp}] 확인 {r['checked']}곳 · 건너뜀 {r['skipped']}곳 → 찾은 마감 {r['candidates']}개"
          f"(검토 필요 {r['needs_review']}), 신규 {len(r['new_items'])}개")
@@ -233,19 +278,8 @@ def cmd_sync(args) -> None:
             _out(f"  알림: {msg[0]}")
         elif not _toast_briefing(store):   # 알림은 한 번에 하나: 신규 마감 > 주간 브리핑(주 1회) > 보상
             _toast_reward(store)           # (못 알린 브리핑·보상은 다음 동기화 때)
-    if args.push:  # 구글 캘린더에 반영(연결돼 있을 때만)
-        from .config import google_client
-        from .gcal import GoogleError
-        from .gsync import GoogleLink
-
-        link = GoogleLink(cfg, home, google_client())
-        try:
-            g = link.push(store)
-        except GoogleError as e:
-            _out(f"  구글 반영 실패: {e}")
-            sys.exit(1)
-        _out("  구글: 연결 안 됨(건너뜀)" if g is None else
-             f"  구글: 새로 {g['created']} · 수정 {g['updated']} · 삭제 {g['deleted']} · 그대로 {g['unchanged']}")
+    if args.push and not _push_google(home, store, args.background):
+        sys.exit(1)
 
 
 def _ai_settings() -> dict:

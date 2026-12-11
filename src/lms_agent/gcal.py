@@ -375,6 +375,11 @@ class GoogleCalendar:
 
     # ---- 토큰 ----
 
+    @property
+    def refresh_token(self) -> str | None:
+        """지금 쓰는 연결을 가리는 값(밖으로 내보내지 않는다)."""
+        return self._tokens.get("refresh_token")
+
     def _expiring(self) -> bool:
         try:
             exp = float(self._tokens.get("expires_at") or 0)
@@ -452,10 +457,12 @@ class GoogleCalendar:
                 return out
             seen.add(token)
 
-    def sync(self, calendar_id: str, desired: list[dict]) -> dict:
+    def sync(self, calendar_id: str, desired: list[dict], spare=None) -> dict:
         """캘린더를 desired와 같게 맞춘다(바뀐 것만 쓴다). 항목별 실패는 errors에 모으고 계속한다.
+        spare(lms_id, 일정)가 True인 일정은 desired에 없어도 지우지 않는다(학기가 끝나 사라진 지난 마감 — 계약 30-5).
 
-        인증이 끊기면(401) 중간에 멈추고 GoogleError를 낸다. 다음 sync가 이어서 맞춘다.
+        인증이 끊기거나(401) 구글에 닿지 않으면(status 없음 — 남은 항목마다 기다리지 않게) 중간에 멈추고 GoogleError를 낸다.
+        다음 sync가 이어서 맞춘다.
         """
         res = {"created": 0, "updated": 0, "deleted": 0, "unchanged": 0, "errors": [], "events": {}}
         base = f"/calendars/{_seg(calendar_id)}/events"
@@ -492,7 +499,7 @@ class GoogleCalendar:
                     ev = existing[0]
                     res["unchanged"] += 1
             except GoogleError as e:
-                if e.status == 401:
+                if e.status in (401, None):
                     raise
                 res["errors"].append(f"'{label}' 일정을 올리지 못했습니다: {e}")
                 continue
@@ -500,10 +507,12 @@ class GoogleCalendar:
 
         for lms_id, evs in groups.items():
             for ev in (evs[1:] if lms_id in keep else evs):  # 남은 중복과 더는 없는 항목
+                if spare is not None and lms_id not in keep and ev is evs[0] and spare(lms_id, ev):
+                    continue
                 try:
                     self._call("DELETE", f"{base}/{_seg(ev.get('id'))}")
                 except GoogleError as e:
-                    if e.status == 401:
+                    if e.status in (401, None):
                         raise
                     if e.status not in (404, 410):
                         res["errors"].append(f"'{ev.get('summary') or lms_id}' 일정을 지우지 못했습니다: {e}")

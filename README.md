@@ -109,7 +109,7 @@ python -m lms_agent demo
 
 ### 구글 캘린더 연결
 
-구글 OAuth 클라이언트(데스크톱 앱)가 필요합니다. `.env.example`을 `.env`로 복사해 `LMS_AGENT_GOOGLE_CLIENT_ID`·`LMS_AGENT_GOOGLE_CLIENT_SECRET`을 넣고 화면의 **구글 캘린더 연결**을 누르세요. 앱은 자기가 만든 "LMS 마감" 캘린더만 만들고 고칩니다(`calendar.app.created` 권한).
+구글 OAuth 클라이언트(데스크톱 앱)가 필요합니다. `.env.example`을 `.env`로 복사해 `LMS_AGENT_GOOGLE_CLIENT_ID`·`LMS_AGENT_GOOGLE_CLIENT_SECRET`을 넣고 화면의 **구글 캘린더 연결**을 누르세요. `.env`는 실행 파일이 있는 폴더나 위 설정 폴더에 둡니다. 한 번 연결하면 이 값도 이 PC에 암호화해 두므로(Windows) 컴퓨터를 켤 때 저절로 열린 앱에서도 반영됩니다. 구글 앱이 "테스트" 상태면 구글이 7일마다 연결을 끊습니다 — 앱이 알려 주면 [다시 연결]을 누르세요. 앱은 자기가 만든 "LMS 마감" 캘린더만 만들고 고칩니다(`calendar.app.created` 권한).
 
 ### 연결이 안 될 때
 

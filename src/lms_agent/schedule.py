@@ -13,9 +13,10 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, unescape
 
 TASK_NAME = "LMS Agent Sync"
+VBS_NAME = "background-sync.vbs"
 INTERVALS = (1, 3, 6, 12, 24)
 
 
@@ -40,6 +41,12 @@ def _src_dir() -> str | None:
     return str(here) if (here / "lms_agent" / "__init__.py").exists() and "site-packages" not in str(here) else None
 
 
+def task_runs(runner, name: str, launcher: Path) -> bool:
+    """작업 스케줄러에 name이 등록돼 있고 이 실행 스크립트를 가리키는지(다른 데이터 폴더의 작업이면 False)."""
+    r = runner(["schtasks", "/Query", "/TN", name, "/XML"])
+    return r.returncode == 0 and str(launcher).lower() in unescape(r.stdout or "").lower()
+
+
 def write_launcher(home: Path) -> Path:
     """창 없이 실행하는 .vbs를 만든다. 출력은 background.log에 덧붙인다."""
     home.mkdir(parents=True, exist_ok=True)
@@ -56,7 +63,7 @@ def write_launcher(home: Path) -> Path:
         lines.append(f'sh.Environment("Process")("PYTHONPATH") = {vbs(src)}')
     lines.append(f'sh.Environment("Process")("LMS_AGENT_HOME") = {vbs(home)}')
     lines.append(f"sh.Run {vbs(line)}, 0, False")
-    path = home / "background-sync.vbs"
+    path = home / VBS_NAME
     path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-16")  # wscript는 UTF-16(BOM)을 읽는다
     return path
 
@@ -101,6 +108,23 @@ class Scheduler:
     def __init__(self, home: Path, runner=_run):
         self.home = Path(home)
         self.run = runner
+
+    def launcher(self) -> Path:
+        return self.home / VBS_NAME
+
+    def repair(self) -> bool:
+        """앱을 켤 때: 켠 적이 있으면 실행 스크립트를 지금의 파이썬·exe 경로로 다시 쓴다. 작업은 등록돼 있는데 스크립트가
+        없어진 경우(백신·폴더 정리·데이터 폴더 복원)에도 다시 만든다 — 없으면 작업이 돌 때마다 실패한다(계약 30-4).
+        없던 것을 다시 만들었으면 True."""
+        if not supported():
+            return False
+        if self.launcher().exists():
+            write_launcher(self.home)
+            return False
+        if not task_runs(self.run, TASK_NAME, self.launcher()):
+            return False
+        write_launcher(self.home)
+        return True
 
     def status(self) -> dict:
         if not supported():

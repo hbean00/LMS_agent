@@ -119,7 +119,8 @@ def run(mine: bool = False, out=print, *, urls: dict | None = None, client: tupl
         out("구글 연결됨.")
 
     def save_tokens(t: dict) -> None:
-        cfg["google"] = {**(cfg.get("google") or {}), "tokens": t}
+        g0 = {k: v for k, v in (cfg.get("google") or {}).items() if k != "lost_at"}
+        cfg["google"] = {**g0, "tokens": t, "client": {"id": client_id, "secret": secret}}
         save_config(cfg, home)
 
     save_tokens(tokens)

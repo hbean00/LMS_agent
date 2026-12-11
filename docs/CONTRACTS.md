@@ -270,6 +270,9 @@ def start_mock_canvas(port: int = 0, today=None, tz=None) -> tuple[ThreadingHTTP
   "connected": false,
   "pushing": false,         // 반영 중이면 true → 화면은 잠시 뒤 다시 불러 갱신
   "error": null,            // 마지막 반영 오류(한국어)
+  "retrying": false,        // 실패한 반영을 잠시 뒤 다시 하려고 기다리는 중(30-2)
+  "problem": null,          // 반영이 멈춘 까닭: "client_missing"(연결돼 있는데 클라이언트를 못 찾음) | "lost"(구글이 연결을 끊음, lost_at) (30-3)
+  "lost_at": null,
   "last_push": "2026-11-12T17:40:00+09:00",
   "last_result": {"created": 9, "updated": 0, "deleted": 0, "unchanged": 0}
 }
@@ -1534,3 +1537,31 @@ AI가 켜져 있으면 assist(5)는 지금처럼 AI, question(6)은 22-2의 `ans
 - **리드**: 번호 없는 기말·중간은 이름이 달라도 같은 시험으로 묶어 최근 것만(실제: '…463 기말고사 채점결과' → 재검 뒤 '…Final 결과_재검후'), 스냅숏 제외에 ai_scores·reprocess·score_imports.
   실제 파일 재확인: 재검후 PDF 88점·적힌 평균 64.65·표준편차 21.86·80명 8등, KECE302 엑셀 87점·평균 70.0·표준편차 27.3·70명 28등.
 
+## 30. 로그인할 때 켜진 앱·백그라운드 동기화의 구글 반영 — v0.8.5 (사용자 제보 2026-12-11: "로그인하고 실행하는 것은 구글캘린더 반영이 안되는 것 같은데")
+
+원인(사용자 PC 기록으로 확정): Canvas 동기화는 12-11까지 됐는데 마지막 구글 반영은 11-23. ① 작업 스케줄러가 켜면 현재 폴더가 System32라 `.env`(구글 클라이언트)를 못 찾고
+`push`가 말없이 건너뜀 ② "LMS Agent Sync" 작업은 등록돼 있는데 `background-sync.vbs`가 없어 매번 실패(267014) ③ Windows의 SO_REUSEADDR 때문에 앱을 또 실행하면 같은 포트에 겹쳐 붙고
+요청은 먼저 켜진(구글이 안 되는) 앱이 다 받음.
+
+### 30-1. 클라이언트 찾기
+- `config.google_client(saved)`: 환경 변수 → 현재 폴더 · 데이터 폴더 · **앱 폴더**(`app_dir()`: exe의 폴더 또는 저장소 맨 위)의 `.env` → **연결할 때 저장한 것**(`config.json`의 `google.client`, Windows는 `client_enc`).
+- 토큰은 그것을 준 클라이언트로만 갱신한다(`GoogleLink._token_client`). 다시 연결할 때는 지금 `.env`의 것을 쓴다. 이미 연결돼 있던 사람은 앱을 켤 때 저장된다(`remember_client`).
+### 30-2. 실패하면 다시
+- 켤 때 첫 동기화: 인터넷·서버 문제(상태 없음·429·5xx)면 `cli.STARTUP_RETRY`(15초~30분) 뒤 다시. 토큰이 틀리면(401·403) 다시 하지 않는다. Canvas가 안 돼도 이벤트 `sync_failed`로 구글 반영은 한 번 한다.
+- 구글 반영: 인터넷·구글 서버 문제면 `gsync.RETRY`(1분~1시간) 뒤 다시. 기다리는 동안 `state.sync_retrying`·`state.google.retrying`이 참 → 화면은 10초마다 다시 읽는다.
+- 켜 둔 앱(`start_open_sync`, serve만): 마지막 동기화(앱·백그라운드 어느 쪽이든)가 `settings.background_hours`(기본 3시간)보다 오래되면 다시 동기화. 실패해도 30분에 한 번까지.
+### 30-3. 멈춘 것을 알린다
+- `state.google.problem`·`lost_at`(6장). `lost`는 `config.json`에 남아 다시 켜도 보이고, 다시 연결하거나 [연결 안 하기](`/api/google/disconnect`)를 누르면 지워진다. 백그라운드 동기화가 알게 되면 Windows 알림 한 번.
+- `POST /api/google/push`: 멈춘 상태·한 번도 동기화하지 않은 상태면 400(반영했다고 하지 않는다). `background.log`에도 건너뛴 까닭을 적는다.
+### 30-4. 실행 스크립트 되살리기
+- 작업·자동 시작 항목은 등록돼 있는데 이 데이터 폴더의 실행 스크립트가 없으면 앱을 켤 때 다시 만든다(`Scheduler.repair`·`Autostart.repair`). 그 전까지는 `state.background.error`로 알린다.
+### 30-5. 구글 일정을 지우지 않는 경우
+- 한 번도 동기화하지 않은 빈 상태(`gsync.never_synced`)면 반영하지 않는다(맞추면 전부 지워진다).
+- 앱에서 **항목 자체가 사라진 지난 마감**은 남긴다(`gsync.past_and_gone` — 학기가 끝나면 Canvas가 과목을 더 주지 않는다). 사용자가 제외·숨긴 것, 앞으로의 마감, 주간 요약·확인 알림·공부 블록은 지금처럼 지운다.
+### 30-6. 프로세스가 둘일 때(앱 + 백그라운드 동기화 + 또 실행한 앱)
+- 반영은 한 번에 하나: 앱 안은 `push_lock`, 프로세스 사이는 `google.lock`(60초 기다림, 10분 넘으면 죽은 것). 반영 기록은 잠금 안에서 다시 읽고 `gcal` 칸만 쓴다(그 사이 승인한 것이 남게).
+- `config.json`은 `config.json.lock` 안에서 고쳐 쓴다: 구글 쪽은 `google` 칸만(`save_google`), 로그인·로그아웃은 그 밖의 칸만(`save_login`). 앱은 다른 프로세스가 바꾼 `google` 칸을 따라간다(`follow_disk`).
+- `state.json` 읽기가 거부되면(다른 프로세스·백신) 다시 읽고, 끝내 안 되면 오류 — 파일을 치우거나 빈 상태로 시작하지 않는다. JSON이 깨졌을 때만 `state.broken.json`으로.
+- 잠금 파일: Windows의 '지워지는 중'(PermissionError)도 기다린다(`store.file_lock`). 저장을 기다리다 시간이 지나면 API는 409, 파일 오류는 500 JSON(경로는 넣지 않음).
+- `lms-agent serve`: 같은 데이터 폴더·같은 버전의 앱이 그 포트에 있으면(`GET /api/ping` → `{"app", "version", "home"(해시)}`) 브라우저만 연다. Windows에서는 이미 쓰이는 포트에 겹쳐 붙지 않는다.
+- 작업 스케줄러 상태는 1분 기억한다(`cached_status`, 켜기·끄기 때 지움).

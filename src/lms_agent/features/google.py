@@ -13,7 +13,7 @@ from .. import gevents
 from ..api import ApiError, Response, router
 from ..config import google_client
 from ..gcal import GoogleError
-from ..gsync import GoogleLink
+from ..gsync import GoogleLink, never_synced
 
 READ_EVERY = 15 * 60       # 앱이 켜져 있을 때 다른 일정을 다시 가져오는 간격(초)
 AFTER_SYNC_GAP = 120       # 동기화 뒤 가져오기: 이보다 최근에 가져왔으면 건너뜀(켤 때 가져오기와 겹치지 않게)
@@ -22,8 +22,10 @@ AFTER_SYNC_GAP = 120       # 동기화 뒤 가져오기: 이보다 최근에 가
 @router.on_init
 def attach(app, options):
     # 데모·테스트는 가짜 구글(google=(id, secret), google_urls=…)을 넘긴다
-    app.google = GoogleLink(app.cfg, app.home, options.get("google") or google_client(),
+    saved = (app.cfg.get("google") or {}).get("client")
+    app.google = GoogleLink(app.cfg, app.home, options.get("google") or google_client(saved),
                             urls=options.get("google_urls"))
+    app.google.remember_client()   # 예전 버전에서 연결해 둔 사람: 클라이언트를 찾은 김에 저장해 둔다(계약 30-1)
     every = options.get("gcal_read_every", READ_EVERY)
     app.gcal_read_every = float(every) if isinstance(every, (int, float)) and not isinstance(every, bool) else 0.0
     app.gcal_read_stop = threading.Event()
@@ -57,6 +59,7 @@ def _ensure_timer(app) -> None:
 
 
 @router.on("changed")
+@router.on("sync_failed")   # 켤 때 Canvas를 못 읽어도 그동안 바뀐 결정은 구글에 반영한다(계약 30-2)
 def push_after_change(app, **_):
     app.google.push_soon(app.store)
 
@@ -151,6 +154,10 @@ def connect(app, body):
 
 @router.route("POST", r"/api/google/push")
 def push(app, body):
+    if app.google.problem == "client_missing":   # 건너뛰어 놓고 '반영했어요'라고 하지 않는다(계약 30-3)
+        raise ApiError(400, app.google.blocked)
+    if app.google.connected and never_synced(app.store):
+        raise ApiError(400, "아직 동기화한 적이 없어요. 먼저 [동기화]를 눌러 주세요")
     try:
         app.google.push(app.store)
     except GoogleError as e:

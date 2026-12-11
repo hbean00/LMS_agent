@@ -2055,6 +2055,14 @@ select.gin { padding: 0 4px 0 8px; }
     return r.new_items.length < state.items.filter((i) => i.origin === 'found').length;
   };
   const gstate = () => (state && state.google) || {};
+  // 구글 반영이 실제로 되고 있는지(계약 30-3). 멈췄으면 까닭: 'lost' = 구글이 연결을 끊음, 'client_missing' = 연결 정보를 못 찾음
+  const gLive = () => { const g = gstate(); return !!g.connected && !g.problem; };
+  function gProblem() {
+    const g = gstate();
+    if (g.problem === 'lost') { const d = parseDate(g.lost_at); return { short: '구글 캘린더 연결이 끊겼어요', body: (d ? fmtMD(d) + '에 구글이 연결을 끊었어요. ' : '') + '다시 연결하면 그동안 바뀐 일정도 함께 들어가요.' }; }
+    if (g.problem === 'client_missing') return { short: '구글 캘린더 반영이 멈췄어요', body: '구글 연결 정보(클라이언트 ID)를 찾지 못했어요. 일정은 그대로 있지만 바뀐 것이 들어가지 않아요.' };
+    return null;
+  }
 
   // ---------------------------------------------------------------- 구글 캘린더의 다른 일정 (계약 23): 대시보드에만, 읽기만, 이 PC에만
   // 서버가 google.read·events를 주지 않으면(예전 서버) 아무것도 그리지 않는다. 마감 수·완주·보상 계산에는 넣지 않는다
@@ -2296,12 +2304,14 @@ select.gin { padding: 0 4px 0 8px; }
   let pollTimer = null;
   const serverBusy = () => !!(state && (state.syncing || gstate().pushing || (gread() && gread().fetching) || updWorking() || agRunning() || aiTestRunning()
     || aiLookupRunning() || reprocRunning()));   // AI로 성적 찾기·받아 둔 파일 다시 읽기(계약 29)도 백그라운드
+  // 실패한 동기화·구글 반영을 서버가 잠시 뒤 저절로 다시 한다(계약 30-2) → 성공하면 화면도 따라가게 천천히 다시 읽는다
+  const serverRetrying = () => !!(state && (state.sync_retrying || gstate().retrying));
   function pollWhileBusy() {
-    if (!serverBusy() || pollTimer || syncing) return;
+    if (!(serverBusy() || serverRetrying()) || pollTimer || syncing) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       api('GET', '/api/state').then(applyState, () => { const u = upd(); if (u && u.phase === 'applying' && u.how === 'exe') waitForRestart(); else pollWhileBusy(); });
-    }, 2000);
+    }, serverBusy() ? 2000 : 10000);
   }
   // 새 버전 알림이 화면에 늦게 뜨지 않게(계약 19-2 pending): 업데이트 칸만 가볍게 다시 읽어 띠를 고친다.
   // 켠 직후에는 확인이 끝날 때까지 3초마다(최대 1분), 오래 열어 둔 화면은 30분마다·다시 볼 때(10분 넘었으면) 한 번
@@ -3808,7 +3818,14 @@ select.gin { padding: 0 4px 0 8px; }
     const want = desiredCounts();
     const stale = state.items.some((i) => i.export_stale);
     let calBody;
-    if (g.connected) {
+    const gp = gProblem();
+    if (gp) {
+      calBody = [
+        h('p', { class: 'side-line', style: 'font-size:15.5px' }, h('span', { class: 'mk mk-off', 'aria-hidden': 'true' }), gp.short),
+        h('p', { class: 'inline-error', style: 'margin-top:4px' }, gp.body, ' ',
+          h('a', { href: '#settings', on: { click: (e) => { e.preventDefault(); goSettings('pane-google', g.problem === 'lost' ? '#g-connect' : undefined); } } }, g.problem === 'lost' ? '다시 연결' : '설정 보기'))
+      ];
+    } else if (g.connected) {
       const res = g.last_result;
       // 추가+수정+유지 = 지금 캘린더에 있어야 할 일정 수(마감 + 주간 요약). 다르면 다음 반영 때 맞춘다
       const kept = res ? num(res.created) + num(res.updated) + num(res.unchanged) : null;
@@ -3817,7 +3834,7 @@ select.gin { padding: 0 4px 0 8px; }
           g.pushing ? '구글 캘린더에 반영하는 중…' : '구글 캘린더에 자동으로 반영해요'),
         g.last_push ? h('p', { class: 'help', style: 'margin-top:4px' }, '마지막 반영 ', relEl(g.last_push), res ? ': ' + resultText(res) : '') : null,
         res && !g.pushing && kept !== wantTotal(want) ? h('p', { class: 'help', style: 'margin-top:2px' }, '그 뒤 바뀐 ' + Math.abs(wantTotal(want) - kept) + '개는 다음 반영 때 맞춰요.') : null,
-        g.error ? h('p', { class: 'inline-error', style: 'margin-top:4px' }, g.error) : null,
+        g.error ? h('p', { class: 'inline-error', style: 'margin-top:4px' }, g.error, g.retrying ? ' 잠시 뒤 저절로 다시 해요.' : '') : null,
         readLine()
       ];
     } else {
@@ -5696,9 +5713,9 @@ select.gin { padding: 0 4px 0 8px; }
       return { k: '캘린더 파일', done: !it.export_stale, wait: !!it.export_stale, v: [fmtShortDT(ex) + '에 받은 파일에 들어 있음', it.export_stale ? [' ', tag('다시 받기 필요', 'accent')] : null] };
     }
     if (it.status === 'scheduled') {
-      return { k: '캘린더', wait: true, v: g.connected ? (g.pushing ? '구글 캘린더에 반영하는 중…' : '다음 반영 때 구글 캘린더에 들어가요') : '아직 캘린더에 없어요. 설정에서 구글을 연결하거나 파일을 받으세요.' };
+      return { k: '캘린더', wait: true, v: gProblem() ? gProblem().short + '. 설정에서 확인해 주세요.' : g.connected ? (g.pushing ? '구글 캘린더에 반영하는 중…' : '다음 반영 때 구글 캘린더에 들어가요') : '아직 캘린더에 없어요. 설정에서 구글을 연결하거나 파일을 받으세요.' };
     }
-    return { k: '캘린더', wait: true, v: g.connected ? '승인하면 구글 캘린더에 자동으로 들어가요' : '승인하면 캘린더 파일에 들어가요' };
+    return { k: '캘린더', wait: true, v: gLive() ? '승인하면 구글 캘린더에 자동으로 들어가요' : '승인하면 캘린더 파일에 들어가요' };
   }
   const dayMD = (d) => fmtMD(d) + '(' + WD[d.getDay()] + ')';
   // 상대 날짜를 어떻게 계산했는지: ‘다음 주 금요일’ → 공지일 11/12(목) 기준 11/20(금)
@@ -9195,21 +9212,26 @@ select.gin { padding: 0 4px 0 8px; }
     if (!g) { box.appendChild(h('p', { class: 'help' }, '이 버전에는 구글 캘린더 연결이 없어요. 캘린더 파일을 쓰세요.')); return; }
     const err = googleError ? h('p', { class: 'inline-error', role: 'alert', style: 'margin-top:10px' }, googleError) : null;
     if (!g.available) {
+      const gp = gProblem();
       box.appendChild(h('div', { class: 'stack' },
+        gp ? h('p', { class: 'inline-error', role: 'status' }, gp.short + '. ' + gp.body) : null,
         h('p', { style: 'font-size:15.5px' }, '구글 캘린더에 자동으로 넣으려면 구글 OAuth 클라이언트가 필요해요.'),
-        h('p', { class: 'help' }, 'LMS Agent를 실행하는 폴더의 ', h('code', null, '.env'), ' 파일에 ', h('code', null, 'LMS_AGENT_GOOGLE_CLIENT_ID'), '와 ',
+        h('p', { class: 'help' }, 'LMS Agent 실행 파일이 있는 폴더(또는 앱 데이터 폴더)의 ', h('code', null, '.env'), ' 파일에 ', h('code', null, 'LMS_AGENT_GOOGLE_CLIENT_ID'), '와 ',
           h('code', null, 'LMS_AGENT_GOOGLE_CLIENT_SECRET'), '를 넣고 앱을 다시 켜세요. 그전까지는 ‘캘린더 파일 (.ics)’로 넣을 수 있어요.')));
       return;
     }
     if (!g.connected) {
+      const gp = gProblem();
       box.appendChild(h('div', { class: 'stack' },
+        gp ? h('p', { class: 'inline-error', role: 'status' }, gp.short + '. ' + gp.body) : null,
         h('p', { style: 'font-size:15.5px' }, '연결하면 승인한 마감이 구글 캘린더의 ‘LMS 마감’ 캘린더에 자동으로 들어가고, 고치거나 빼면 따라 바뀌어요.'),
         h('p', { class: 'help' }, gread()
           ? '이 앱은 자기가 만든 그 캘린더에만 써요. 다른 일정은 바꾸지 않고, 연결한 뒤 원하면 대시보드에 보이게만 할 수 있어요(읽기만, 기본 꺼짐).'
           : '이 앱은 자기가 만든 그 캘린더만 다뤄요. 다른 일정은 읽지도 바꾸지도 않아요.'),
         h('div', { class: 'form-actions' }, h('button', { type: 'button', class: 'btn btn-primary', id: 'g-connect', disabled: googleBusy, on: { click: googleConnect } },
-          googleBusy ? [h('span', { class: 'spin', 'aria-hidden': 'true' }), '구글로 가는 중…'] : '구글 캘린더 연결')),
-        g.error ? h('p', { class: 'inline-error' }, g.error) : null, err));
+          googleBusy ? [h('span', { class: 'spin', 'aria-hidden': 'true' }), '구글로 가는 중…'] : g.problem === 'lost' ? '다시 연결' : '구글 캘린더 연결'),
+          g.problem === 'lost' ? h('button', { type: 'button', class: 'btn btn-line', id: 'g-forget', disabled: googleBusy, on: { click: googleDisconnect } }, '연결 안 하기') : null),
+        g.error && g.problem !== 'lost' ? h('p', { class: 'inline-error' }, g.error) : null, err));
       return;
     }
     const lp = parseDate(g.last_push);
@@ -9335,13 +9357,14 @@ select.gin { padding: 0 4px 0 8px; }
     }, (e) => { googleBusy = false; googleError = e.message; render(); });
   }
   function googleDisconnect() {
+    const wasLost = gstate().problem === 'lost';
     googleBusy = true;
     googleError = '';
     renderGoogle();
     post('/api/google/disconnect', {}).then((s) => {
       googleBusy = false;
       applyState(s);
-      toast('구글 캘린더 연결을 해제했어요. 들어간 일정은 남아 있어요.');
+      toast(wasLost ? '알겠어요. 이제 연결이 끊겼다고 알리지 않아요.' : '구글 캘린더 연결을 해제했어요. 들어간 일정은 남아 있어요.');
     }, (e) => { googleBusy = false; googleError = e.message; render(); });
   }
   function renderRuns() {
@@ -9942,8 +9965,9 @@ select.gin { padding: 0 4px 0 8px; }
     const sg = $('side-google');
     sg.replaceChildren();
     if (conf && state.google) {
-      const gt = g.connected ? (g.pushing ? '구글에 반영하는 중…' : '구글 캘린더 연결됨') : '구글 캘린더 연결 안 됨';
-      sg.appendChild(h('a', { href: '#settings', title: gt }, h('span', { class: 'mk ' + (g.connected ? 'mk-sched' : 'mk-off'), 'aria-hidden': 'true' }), h('span', { class: 'long-label' }, gt),
+      const gt = g.problem === 'lost' ? '구글 캘린더 연결 끊김' : g.problem ? '구글 캘린더 반영 멈춤'
+        : g.connected ? (g.pushing ? '구글에 반영하는 중…' : '구글 캘린더 연결됨') : '구글 캘린더 연결 안 됨';
+      sg.appendChild(h('a', { href: '#settings', title: gt }, h('span', { class: 'mk ' + (gLive() ? 'mk-sched' : 'mk-off'), 'aria-hidden': 'true' }), h('span', { class: 'long-label' }, gt),
         h('span', { class: 'short-label sr-only' }, gt)));
     }
 
@@ -9961,7 +9985,7 @@ select.gin { padding: 0 4px 0 8px; }
     if (syncing) btn.setAttribute('aria-busy', 'true'); else btn.removeAttribute('aria-busy');
     btn.replaceChildren();
     add(btn, syncing ? [h('span', { class: 'spin', 'aria-hidden': 'true' }), '동기화 중…'] : [icon('sync'), '동기화']);
-    if (!syncing && state.sync_error) showMsg($('sync-error'), '동기화 실패: ' + state.sync_error);
+    if (!syncing && state.sync_error) showMsg($('sync-error'), '동기화 실패: ' + state.sync_error + (state.sync_retrying ? ' — 잠시 뒤 저절로 다시 해요.' : ''));
     else if (!syncing && !state.sync_error && $('sync-error').dataset.local !== '1') showMsg($('sync-error'), '');
   }
 

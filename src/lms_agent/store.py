@@ -172,6 +172,48 @@ def _replace(src, dst) -> None:
             time.sleep(REPLACE_WAIT)
 
 
+LOCK_BUSY = "다른 동기화가 저장 중입니다. 잠시 뒤 다시 시도하세요"
+
+
+@contextmanager
+def file_lock(lock: Path, wait: float, stale: float, busy: str = LOCK_BUSY):
+    """프로세스 사이 잠금(잠금 파일 하나). wait초 안에 못 잡으면 TimeoutError(busy). stale초보다 오래된 잠금은 죽은 프로세스가 남긴 것."""
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except (FileExistsError, PermissionError) as e:   # Windows: 막 지워지는 잠금 파일은 PermissionError로 보인다
+            there = True
+            try:
+                if time.time() - lock.stat().st_mtime > stale:
+                    os.remove(lock)
+                    continue
+            except FileNotFoundError:
+                there = False          # 그 사이 풀렸다(또는 폴더에 쓸 수 없다)
+            except OSError:
+                pass
+            if time.monotonic() > end:
+                if isinstance(e, PermissionError) and not there:
+                    raise              # 기다려서 될 일이 아니다: 폴더에 쓸 수 없음
+                raise TimeoutError(busy) from None
+            time.sleep(0.05 if there else 0.005)
+    try:
+        os.close(fd)
+        yield
+    finally:
+        for i in range(REPLACE_TRIES):     # 남기면 다른 쪽이 stale초 동안 저장하지 못한다
+            try:
+                os.remove(lock)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                if i < REPLACE_TRIES - 1:
+                    time.sleep(REPLACE_WAIT)
+
+
 class Store:
     """state.json 하나. 앱 화면 서버와 백그라운드 동기화가 같은 파일을 쓴다:
     저장은 잠금 파일로 한 번에 하나씩, 읽는 쪽은 reload_if_changed()로 다른 프로세스의 저장을 따라간다."""
@@ -182,11 +224,31 @@ class Store:
         self.data = _default()
         self._load()
 
+    def _read(self) -> str | None:
+        """파일 내용(없으면 None). 다른 프로세스·백신이 잠깐 잡고 있으면 다시 읽는다. 끝내 못 읽으면 OSError —
+        파일도 메모리도 그대로 둔다(읽기가 거부된 멀쩡한 파일을 '깨진 파일'로 치우면 모든 기록이 사라진 것처럼 된다)."""
+        for i in range(REPLACE_TRIES):
+            try:
+                mtime = self.path.stat().st_mtime_ns      # 읽기 전에: 그 사이 바뀌었으면 다음에 다시 읽게
+                text = self.path.read_text("utf-8")
+                self.mtime = mtime
+                return text
+            except FileNotFoundError:
+                return None
+            except UnicodeDecodeError:
+                return ""                                 # 깨진 파일(아래에서 치운다)
+            except OSError:
+                if i == REPLACE_TRIES - 1:
+                    raise
+                time.sleep(REPLACE_WAIT)
+        return None
+
     def _load(self) -> None:
         data = _default()
-        if self.path.exists():
+        text = self._read()
+        if text is not None:
             try:
-                loaded = json.loads(self.path.read_text("utf-8"))
+                loaded = json.loads(text)
                 if isinstance(loaded, dict):
                     self._before_migrate(loaded)
                     try:
@@ -196,8 +258,7 @@ class Store:
                     data.update(loaded)
                     saved = loaded.get("settings")
                     data["settings"] = {**_default()["settings"], **(saved if isinstance(saved, dict) else {})}
-                self.mtime = self.path.stat().st_mtime_ns
-            except (OSError, ValueError):
+            except ValueError:
                 broken = self.path.with_suffix(".broken.json")
                 try:
                     os.replace(self.path, broken)  # 깨진 파일은 지우지 않고 옆으로 치운다
@@ -231,31 +292,8 @@ class Store:
 
     @contextmanager
     def locked(self):
-        lock = self.path.with_suffix(".lock")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        end = time.monotonic() + LOCK_WAIT
-        while True:
-            try:
-                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                break
-            except FileExistsError:
-                try:
-                    if time.time() - lock.stat().st_mtime > LOCK_STALE:
-                        os.remove(lock)
-                        continue
-                except OSError:
-                    continue
-                if time.monotonic() > end:
-                    raise TimeoutError("다른 동기화가 저장 중입니다. 잠시 뒤 다시 시도하세요")
-                time.sleep(0.05)
-        try:
-            os.close(fd)
+        with file_lock(self.path.with_suffix(".lock"), LOCK_WAIT, LOCK_STALE):
             yield
-        finally:
-            try:
-                os.remove(lock)
-            except OSError:
-                pass
 
     def save(self) -> None:
         with self.locked():

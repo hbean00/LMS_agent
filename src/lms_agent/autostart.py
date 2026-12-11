@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .schedule import _src_dir
+from .schedule import _src_dir, task_runs
 
 TASK_NAME = "LMS Agent App"
 LABEL = "kr.lmsagent.app"
@@ -346,3 +346,19 @@ class Autostart:
             return False
         self.write_launcher(open_browser)
         return True
+
+    def repair(self, open_browser: bool) -> bool:
+        """등록은 돼 있는데 실행 스크립트가 없어졌으면 다시 만든다(없으면 로그인할 때마다 '스크립트를 찾을 수 없음' 창이 뜬다).
+        다시 만들었으면 True. 작업 스케줄러를 물으므로 앱을 켤 때 한 번만 부른다."""
+        if self.kind is None or self.launcher().exists():
+            return False
+        if self.platform == "win32":
+            there = task_runs(self.run, TASK_NAME, self.launcher())
+        else:
+            try:
+                there = str(self.launcher()) in self.entry().read_text("utf-8")
+            except (OSError, ValueError):
+                there = False
+        if there:
+            self.write_launcher(open_browser)
+        return there

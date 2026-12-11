@@ -969,7 +969,8 @@ def _r_sync(app, p):
 def _r_google_push(app, p):
     g = getattr(app, "google", None)
     if not (g and g.available and g.connected):
-        raise ApiError(400, "구글 캘린더가 연결돼 있지 않아요. 설정 → 구글 캘린더에서 먼저 연결해 주세요")
+        raise ApiError(400, getattr(g, "blocked", None)
+                       or "구글 캘린더가 연결돼 있지 않아요. 설정 → 구글 캘린더에서 먼저 연결해 주세요")
     res = _call(app, "/api/google/push", {})
     r = ((res or {}).get("google") or {}).get("last_result") or {}
     return _done(f"구글 캘린더에 반영했어요(추가 {r.get('created') or 0} · 바뀜 {r.get('updated') or 0} · "
@@ -979,7 +980,8 @@ def _r_google_push(app, p):
 def _gcal_ready(app, need_granted: bool = True) -> None:
     g = getattr(app, "google", None)
     if not (g and g.available and g.connected):
-        raise ApiError(400, "구글 캘린더가 연결돼 있지 않아요. 설정 → 구글 캘린더에서 먼저 연결해 주세요")
+        raise ApiError(400, getattr(g, "blocked", None)
+                       or "구글 캘린더가 연결돼 있지 않아요. 설정 → 구글 캘린더에서 먼저 연결해 주세요")
     if need_granted and not g.read_granted:
         raise ApiError(400, "다른 일정을 읽을 권한이 아직 없어요. 설정 → 구글 캘린더에서 권한을 허락해 주세요"
                             "(구글 동의는 직접 해야 해요)")
