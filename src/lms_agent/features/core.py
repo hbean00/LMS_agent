@@ -105,6 +105,12 @@ def page(app, query):
                     "text/html; charset=utf-8", {"Content-Security-Policy": CSP})
 
 
+@router.route("GET", r"/icon\.png", auth=False)
+def app_icon(app, query):
+    """앱 창·작업 표시줄 아이콘(계약 31-2)."""
+    return Response(200, resources.files("lms_agent").joinpath("data/app.png").read_bytes(), "image/png")
+
+
 @router.route("GET", r"/calendar\.ics", auth=False)
 def calendar_file(app, query):
     text = core.calendar_text(app.store, record=True)

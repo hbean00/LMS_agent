@@ -74,6 +74,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      # 업데이트 전 알림의 [바뀐 점 보기]가 여는 페이지: 바뀐 점과 쓰는 방법 안내(changelog.json)
+      - name: Release notes
+        run: python3 scripts/release_notes.py "$GITHUB_REF_NAME" > notes.md && cat notes.md
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -87,3 +91,4 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: notes.md

@@ -18,6 +18,19 @@ def _isolate_user_folders(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_windows(monkeypatch):
+    """테스트가 실제 브라우저 창·대화 상자를 띄우거나 앱을 백그라운드로 켜지 않게 한다(계약 31장). 가짜 run·opener·popen을 넘겨 시험한다."""
+    from lms_agent import appwindow, launch
+
+    def blocked(*a, **k):
+        raise AssertionError("테스트에서 실제 창을 열거나 앱을 켜려 했습니다")
+    monkeypatch.setattr(appwindow, "_run", blocked)
+    monkeypatch.setattr(appwindow, "_open_tab", blocked)
+    monkeypatch.setattr(launch, "spawn_background", blocked)
+    monkeypatch.setattr(launch, "alert", blocked)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_ai_clis(monkeypatch):
     """테스트가 이 PC에 깔린 다른 AI CLI(codex·gemini…)를 찾거나 도움말을 읽으려고 실제로 띄우지 않게 한다(계약 21장).
     claude 찾기(detect, LMS_AGENT_AI_CLI)는 예전대로. 실행기 테스트는 가짜 도움말·가짜 finder를 직접 넘긴다."""

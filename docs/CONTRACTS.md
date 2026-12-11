@@ -1565,3 +1565,61 @@ AI가 켜져 있으면 assist(5)는 지금처럼 AI, question(6)은 22-2의 `ans
 - 잠금 파일: Windows의 '지워지는 중'(PermissionError)도 기다린다(`store.file_lock`). 저장을 기다리다 시간이 지나면 API는 409, 파일 오류는 500 JSON(경로는 넣지 않음).
 - `lms-agent serve`: 같은 데이터 폴더·같은 버전의 앱이 그 포트에 있으면(`GET /api/ping` → `{"app", "version", "home"(해시)}`) 브라우저만 연다. Windows에서는 이미 쓰이는 포트에 겹쳐 붙지 않는다.
 - 작업 스케줄러 상태는 1분 기억한다(`cached_status`, 켜기·끄기 때 지움).
+
+## 31. 실행 앱 — 터미널 없이 백그라운드로, 앱 창·트레이·바로가기 — v0.9.0 (사용자 요청 2026-12-11: "터미널 기반이었는데 백그라운드로 전환하고 이제 실행앱으로도 만들어주면 좋겠어요 바탕화면에 바로가기 만들기 등등")
+
+지금까지: exe·`python -m lms_agent`가 터미널 창에서 돌고, 그 창을 닫으면 앱이 꺼졌다. 화면은 브라우저 탭.
+
+### 31-0. 담당 파일(동시에 고치지 않는다)
+- **리드**: `launch.py`(신규 — 창 없는 실행·콘솔 붙이기·백그라운드로 띄우기·로그), `appwindow.py`(신규 — 앱 창 열기), `cli.py`, `server.py`, `updater.py`, `autostart.py`·`schedule.py`, `scripts/*`,
+  `data/app.ico|app.png|app.icns`, `web/index.html`, 문서·버전, `tests/test_launch.py`.
+- **T(트레이)**: `tray.py`(신규), `tests/test_tray.py`(신규)만.
+- **B(바로가기)**: `shortcut.py`(신규), `features/app.py`(신규)와 `features/__init__.py`의 이름 한 줄, `capabilities.py`·`actions.py`(바로가기·창 모양 능력), `tests/test_shortcut.py`(신규)만.
+
+### 31-1. 실행 방식 (리드)
+- `lms-agent`(인자 없음) = **open**: 같은 데이터 폴더의 앱이 켜져 있으면 창만 연다 → 아니면 터미널에서 불렀을 때는 앱을 **백그라운드로 띄우고**(터미널과 떨어진 프로세스, 출력은 `app.log`) 창을 연 뒤 끝난다.
+  터미널이 없으면(더블클릭·바로가기) 이 프로세스가 그대로 앱이 된다. `lms-agent quit` = 켜진 앱 끄기. `lms-agent serve`는 지금처럼 그 터미널에서 돈다(개발용).
+- Windows exe는 콘솔 없는 프로그램(`--noconsole`). 터미널에서 명령(`sync`·`grades-check` 등)을 부르면 그 터미널에 붙어(AttachConsole) 출력한다.
+- 콘솔이 없으면(Windows) 트레이 아이콘을 띄운다. 켜다가 난 오류는 `app.log`에 적고 대화 상자로 알린다.
+### 31-2. 앱 창 (리드)
+- `appwindow.open_ui(url, mode)`: mode `"app"`(기본) = 크롬 계열 브라우저의 `--app=<주소>`(주소창 없는 창. 기본 브라우저가 크롬 계열이면 그것, 아니면 Edge·Chrome 순), 못 찾거나 `"browser"`면 기본 브라우저 탭.
+- 설정 `settings.open_in`: `"app"` | `"browser"`(기본 `"app"`).
+### 31-3. 트레이 (T) — `tray.py`, 표준 라이브러리(ctypes)만
+```python
+@dataclass
+class Item: label: str | None; run: Callable[[], None] | None = None; checked: bool = False; default: bool = False   # label None = 구분선, run None = 흐리게
+def supported() -> bool                       # Windows에서만 True
+class Tray:
+    def __init__(self, title: str, items: Callable[[], list[Item]], on_open: Callable[[], None], icon: Path | None = None, retry_seconds: float = 60.0)
+    def run(self) -> bool                     # 부른 스레드에서 메시지 루프. 아이콘을 못 만들면 1초마다 다시 해 보고 retry_seconds 뒤 False, stop()·윈도 끄기 뒤 True(한 번만 쓴다)
+    visible: bool                             # 아이콘이 올라가 있는지
+    def stop(self) -> None                    # 어느 스레드에서나. 여러 번 불러도 됨
+    def notify(self, title: str, body: str) -> bool     # 풍선 알림. 어느 스레드에서나
+    def tooltip(self, text: str) -> None
+```
+- 왼쪽 클릭·두 번 클릭 = on_open, 오른쪽 클릭 = 메뉴(열 때마다 items()를 다시 부름). 탐색기가 다시 시작되면(TaskbarCreated) 아이콘을 다시 올린다. 항목의 run은 메시지 루프를 막지 않게 따로 스레드에서.
+### 31-4. 바로가기 (B) — `shortcut.py`
+```python
+NAME = "LMS Agent"; PLACES = ("desktop", "menu")          # 바탕화면 · 시작 메뉴(macOS ~/Applications, Linux 앱 목록)
+class Shortcuts:
+    def __init__(self, home: Path, platform=None, user_home=None, folders: dict | None = None, writer=None, install_dir: Path | None = None)
+    def status(self) -> dict                  # {"supported": bool, "desktop": bool, "menu": bool}
+    def create(self, place) -> Path; def remove(self, place) -> None
+    def refresh(self) -> list[str]            # 이미 있는 바로가기가 옛 경로를 가리키면 지금 경로로(앱을 켤 때)
+```
+- Windows `.lnk`는 ctypes로 IShellLinkW(한글 경로도 되게, 프로그램을 띄우지 않고), 폴더는 SHGetKnownFolderPath(OneDrive로 옮긴 바탕화면도). macOS는 작은 `.app` 묶음, Linux는 `.desktop`.
+- 가리키는 것: exe면 exe(인자 없음), 파이썬이면 `pythonw.exe`(없으면 python) + 데이터 폴더의 `launch.pyw`(소스 폴더에서 돌릴 때 경로를 넣어 주는 작은 파일). 아이콘은 `lms_agent/data/app.ico|png|icns`.
+- **exe가 내려받기·임시 폴더에 있으면**(치우면 바로가기가 깨진다) 만들 때 `%LOCALAPPDATA%\Programs\LMS Agent\lms-agent.exe`로 복사하고 그것을 가리킨다. 옆의 `.env`가 있고 데이터 폴더에 없으면 데이터 폴더로도 복사.
+  그 뒤 더 새 exe를 다른 곳에서 켜면 설치된 것도 바꾼다(버전은 `install_dir/version.txt`).
+### 31-5. API·상태 (B)
+- `state.app = {"shortcuts": {supported, desktop, menu}, "open_in": "app"|"browser", "installed": bool}`
+- `POST /api/app/shortcut {"place": "desktop"|"menu", "enabled": bool}` → 새 state. `POST /api/app/open-in {"mode": "app"|"browser"}` → 새 state. 데모는 바로가기를 만들지 않는다(supported false, 400).
+- 능력 `app.shortcut`(direct, 되돌리기 = 반대로), `app.open_in`(direct). "바탕화면에 바로가기 만들어줘"는 AI가 꺼져 있어도 된다(actions).
+- `state.app.tray`: 지금 트레이 아이콘이 있는지(안내 문구를 고름), `state.app.menu_name`: OS별 '시작 메뉴' 이름(리드가 더함).
+### 31-6. 0.8.x에서 온 사람을 위한 안내 (사용자 지적 2026-12-11: "0.8.5 사용하다가 0.9.0 사용하는 분이 적응이 어렵거나 불편하진 않을까요. 변경된 사안과 함께 안내 메시지를 담아야")
+- **버릇 지키기**: 0.9.0 전부터 쓰던 기록이면 `settings.open_in`을 `"browser"`로 둔다(`migrate` 0.9.0) — 스스로 고를 때까지 지금처럼 브라우저 탭. 처음 쓰는 사람은 앱 창.
+- **안내 창**: `changelog.json`의 버전에 `guide {id, title, intro, rows: [{what, before, after, plain?}]}`를 둘 수 있다. 업데이트 뒤 한 번, 바뀐 점보다 먼저 "전에는 → 이제는" 표로 보인다.
+  `plain`은 트레이 아이콘이 없을 때의 문구. `id "launch"`면 그 자리에서 여는 방식과 바탕화면 바로가기를 고른다([나중에 고를게요] = 아무것도 바꾸지 않음). 건너뛰어 올려도(0.8.4 → 0.9.1) 나온다.
+- 앱 안의 [지금 업데이트]가 아니라 exe를 바꿔 넣거나 pip·git으로 올린 사람도 본다(`migrate._mark_updated` — 옛 버전이 저장한 기록을 처음 읽을 때 `update.applied`를 남긴다).
+- 업데이트 **전**: 알림의 [바뀐 점 보기]가 여는 GitHub 릴리스 본문을 `scripts/release_notes.py`가 같은 내용으로 만든다(`release.yml`의 body_path). 전에는 비어 있었다.
+- 트레이 첫 알림(한 번, `settings.tray_hint`): "이제 검은 창 없이 여기서 돌아요"(업데이트한 사람) / "LMS Agent가 켜졌어요"(처음).

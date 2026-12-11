@@ -6,6 +6,7 @@
 <meta name="lms-agent-token" content="__LMS_AGENT_TOKEN__">
 <meta name="color-scheme" content="light">
 <title>LMS Agent</title>
+<link rel="icon" type="image/png" href="/icon.png">
 <style>
 /* 토큰: 버건디는 '지금·행동·내 위치'에만. 나머지는 먹색·흑연색·괘선. 기록은 docs/PROGRESS.md 0번
    글자 대비(흰 바탕 / 회색 바탕): 먹 17.2 / 15.3, 흑연 8.0 / 7.1, 옅은 글 5.2 / 4.7, 버건디 9.2 / 8.2 — 모두 WCAG AA 이상 */
@@ -1314,6 +1315,20 @@ textarea.ag-input { display: block; min-height: 58px; max-height: 32vh; padding:
 .chg-list { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 15px; }
 .dlg.chgdlg { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 24px); overflow-y: auto; }
 .chg-log { margin-top: 10px; }
+.guide { margin-top: 4px; }
+#changes-title:focus { outline: none; }
+.guide h3 { font-size: 17px; margin: 0; }
+.guide-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 15px; }
+.guide-table th, .guide-table td { text-align: left; vertical-align: top; padding: 9px 10px 9px 0; border-top: 1px solid var(--rule); overflow-wrap: break-word; }
+.guide-table thead th { border-top: 0; padding-top: 0; font-size: 13.5px; color: var(--graphite); font-weight: 500; }
+.guide-table tbody th { width: 84px; font-weight: 600; }
+.guide-table .was { width: 34%; color: var(--graphite); }
+.guide-pick { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--rule-strong); border-radius: 10px; display: grid; gap: 10px; }
+.guide-pick .toggle { padding: 0; border-top: 0; }
+.guide-pick legend { padding: 0 6px; font-weight: 600; font-size: 15px; }
+.guide-more { margin-top: 14px; }
+.run-sec + .run-sec { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.run-sec h3 { font-size: 16px; margin: 0 0 2px; }
 .chg-log .group-body { padding-top: 6px; }
 /* 공부 계획(채팅 미리 보기·학기 화면 목록) */
 .plan-blocks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--rule); }
@@ -1614,7 +1629,7 @@ select.gin { padding: 0 4px 0 8px; }
               <div id="bg-box" aria-live="polite"></div>
             </section>
             <section id="pane-autostart" class="pane" aria-labelledby="h-autostart" hidden>
-              <h2 id="h-autostart" class="sec-h">컴퓨터를 켜면 앱 열기</h2>
+              <h2 id="h-autostart" class="sec-h">앱 실행</h2>
               <div id="autostart-box" aria-live="polite"></div>
             </section>
             <section id="pane-materials" class="pane" aria-labelledby="h-materials" hidden>
@@ -1725,11 +1740,12 @@ select.gin { padding: 0 4px 0 8px; }
 
 <!-- 업데이트 뒤 바뀐 점(계약 19-6·28-4): 방금 업데이트했으면 한 번, 버전별로. 닫으면 '업데이트했어요' 알림도 닫힌다(POST /api/update/dismiss) -->
 <dialog id="changes-dlg" class="dlg chgdlg" aria-labelledby="changes-title" aria-describedby="changes-desc">
-  <h2 id="changes-title" class="dlg-title">업데이트 완료 — 바뀐 점</h2>
+  <h2 id="changes-title" class="dlg-title" tabindex="-1">업데이트 완료 — 바뀐 점</h2>
   <p id="changes-desc" class="dlg-body"></p>
   <div id="changes-body" class="chg-body"></div>
   <p class="dlg-note">설정 → 업데이트의 ‘바뀐 점 보기’에서 언제든 다시 볼 수 있어요.</p>
-  <div class="dlg-actions"><button id="changes-ok" class="btn btn-primary" type="button" data-key="changes-ok">확인</button></div>
+  <p id="changes-err" class="inline-error" role="alert" hidden></p>
+  <div class="dlg-actions"><button id="changes-later" class="btn btn-line" type="button" hidden>나중에 고를게요</button><button id="changes-ok" class="btn btn-primary" type="button" data-key="changes-ok">확인</button></div>
 </dialog>
 
 <div id="tour" class="tour" hidden>
@@ -6885,7 +6901,7 @@ select.gin { padding: 0 4px 0 8px; }
   // 거절 카드의 [설정 열기]: 서버 pane 이름 → 설정 칸 id와 먼저 짚을 칸
   const AG_PANE_FOCUS = { ai: '[data-key="ai-cli"]' };
   const PANES_KO = { account: '계정', google: '구글 캘린더', grades: '성적', tour: '튜토리얼', update: '업데이트', options: '캘린더에 넣을 것', bg: '백그라운드 동기화',
-    autostart: '컴퓨터를 켜면 앱 열기', materials: '첨부 자료', ai: 'AI 도움', file: '캘린더 파일', mascot: '캐릭터', runs: '확인 기록' };
+    autostart: '앱 실행', materials: '첨부 자료', ai: 'AI 도움', file: '캘린더 파일', mascot: '캐릭터', runs: '확인 기록' };
   // 예시: 공부 얘기만 받는 게 아니라는 걸 보이게 학업 밖 예시 하나(계약 24-2 chat)
   const AG_EXAMPLES = ['기말 범위 어디까지야?', '기말에서 몇 점 받아야 A?', 'LAB4 연장 문의 메일 써줘', '기말 전 2주 공부 계획 세워줘', '구글 캘린더에 반영해줘', '기말고사 날짜가 안 보여요', '요즘 너무 지쳐요'];
   const AG_MAX = 500;
@@ -8603,6 +8619,7 @@ select.gin { padding: 0 4px 0 8px; }
     const a = state.autostart;
     pane.hidden = !a || typeof a !== 'object';
     if (pane.hidden) return;
+    const A = state.app && typeof state.app === 'object' ? state.app : null;
     const sup = a.supported === true;
     const ob = asBrowser !== null ? asBrowser : a.open_browser !== false;
     const on = h('input', { type: 'checkbox', id: 'as-enabled', 'data-key': 'as-enabled', checked: !!a.enabled, disabled: !sup,
@@ -8613,23 +8630,49 @@ select.gin { padding: 0 4px 0 8px; }
         if (a.enabled) setAutostart(true, e.target.checked);
         else { asBrowser = e.target.checked; renderAutostart(); }
       } } });
+    const sc = A && A.shortcuts ? A.shortcuts : null;
+    const place = (key, name, why) => h('label', { class: 'toggle' },
+      h('input', { type: 'checkbox', 'data-key': 'sc-' + key, checked: !!sc[key], disabled: !sc.supported || runBusy, on: { change: (e) => setShortcut(key, e.target.checked) } }),
+      h('span', null, h('b', null, name), h('small', null, why)));
     add(box, [
-      h('p', { class: 'help' }, 'PC에 로그인하면 LMS Agent가 창 없이 켜지고, 원하면 이 화면을 브라우저로 열어 줘요. 백그라운드 동기화는 캘린더만 맞추고, 이건 앱 화면을 바로 쓸 수 있게 켜 둬요.'),
+      A ? h('div', { class: 'run-sec' },
+        h('p', { class: 'help' }, '화면을 닫아도 앱은 계속 돌면서 마감과 구글 캘린더를 맞춰요. ' +
+          (A.tray ? '작업 표시줄 오른쪽 끝(숨겨져 있으면 ∧ 안)의 달력 아이콘을 누르면 다시 열려요.' : '다시 열려면 바로가기를 누르거나 앱을 다시 실행하세요.')),
+        h('div', { role: 'radiogroup', 'aria-labelledby': 'run-open-h', style: 'margin-top:12px' }, h('h3', { id: 'run-open-h' }, '화면 여는 방식'),
+          OPEN_MODES.map(([v, name, why]) => h('label', { class: 'toggle' },
+            h('input', { type: 'radio', name: 'run-open', value: v, 'data-key': 'open-in-' + v, checked: A.open_in === v, disabled: runBusy, on: { change: () => setOpenIn(v) } }),
+            h('span', null, h('b', null, name), h('small', null, why))))),
+        runError ? h('p', { class: 'inline-error', role: 'alert', style: 'margin-top:8px' }, runError) : null) : null,
+      sc ? h('div', { class: 'run-sec' }, h('h3', null, '바로가기'),
+        place('desktop', '바탕화면', state.demo ? '데모에서는 만들지 않아요.' : '바탕화면의 달력 아이콘을 눌러 열어요.'),
+        place('menu', A.menu_name || '시작 메뉴', '앱 이름으로 찾아 열 수 있어요.')) : null,
+      h('h3', { style: 'font-size:16px;margin:18px 0 2px;padding-top:16px;border-top:1px solid var(--rule)' }, '컴퓨터를 켤 때'),
+      h('p', { class: 'help' }, 'PC에 로그인하면 LMS Agent가 창 없이 켜지고, 원하면 이 화면도 열어 줘요. 백그라운드 동기화는 캘린더만 맞추고, 이건 앱을 바로 쓸 수 있게 켜 둬요.'),
       h('label', { class: 'toggle' }, on,
         h('span', null, h('b', null, '컴퓨터를 켜면 앱 열기'),
           h('small', null, !sup ? (state.demo ? '데모에서는 등록하지 않아요. 실제 앱에서 켤 수 있어요.' : '이 PC에서는 아직 지원하지 않아요.')
             : asBusy ? '등록하는 중…' : a.enabled ? '켜짐. ' + (AS_HOW[a.how] || '로그인할 때 켜요') + '.' : '꺼짐. 앱은 직접 켤 때만 열려요.'))),
       h('label', { class: 'toggle' }, br,
-        h('span', null, h('b', null, '브라우저도 열기'),
-          h('small', null, ob ? '켜질 때 이 화면을 브라우저로 열어요.' : '앱만 켜 두고, 화면은 필요할 때 직접 열어요.'))),
+        h('span', null, h('b', null, '화면도 열기'),
+          h('small', null, ob ? '켜질 때 이 화면도 열어요.' : '앱만 켜 두고, 화면은 필요할 때 직접 열어요.'))),
       sup && a.command ? h('div', { class: 'bg-meta' }, h('p', { class: 'cmd', title: '로그인할 때 실행하는 명령' }, String(a.command))) : null,
       state.demo ? null : h('div', { class: 'form-actions', style: 'margin-top:12px;align-items:center' },
         h('button', { type: 'button', class: 'btn btn-line', 'data-key': 'app-quit', disabled: asBusy, on: { click: quitApp } }, '앱 끄기'),
-        h('small', { class: 'help', style: 'margin:0' }, '창 없이 켜진 앱도 여기서 끌 수 있어요. 에이전트에게 “앱 꺼줘”라고 해도 돼요.')),
+        h('small', { class: 'help', style: 'margin:0' }, '화면을 닫는 것만으로는 꺼지지 않아요. 완전히 끄려면 여기를 누르세요' + (A && A.tray ? '(달력 아이콘을 오른쪽 단추로 눌러도 돼요)' : '') + '.')),
       a.error ? h('p', { class: 'inline-error', style: 'margin-top:8px' }, String(a.error)) : null,
       asError ? h('p', { class: 'inline-error', role: 'alert', style: 'margin-top:8px' }, asError) : null
     ]);
   }
+  // 화면 여는 방식·바로가기(계약 31-5)
+  let runBusy = false, runError = '';
+  function runPost(path, body, done) {
+    if (runBusy) return;
+    runBusy = true;
+    runError = '';
+    post(path, body).then((s) => { runBusy = false; applyState(s); toast(done); }, (e) => { runBusy = false; runError = e.message; render(); });
+  }
+  const setOpenIn = (mode) => runPost('/api/app/open-in', { mode }, mode === 'app' ? '다음에 열 때부터 앱 창으로 열려요' : '다음에 열 때부터 브라우저 탭으로 열려요');
+  const setShortcut = (p, enabled) => runPost('/api/app/shortcut', { place: p, enabled }, (p === 'desktop' ? '바탕화면' : (state.app && state.app.menu_name) || '시작 메뉴') + (enabled ? '에 바로가기를 만들었어요' : '의 바로가기를 지웠어요'));
   // 앱 끄기(계약 22-8): 창 없이 켜진 앱을 끌 방법. 끈 뒤에는 서버가 없으므로 안내 화면만 남긴다
   function quitApp() {
     if (!window.confirm('앱을 끌까요? 끈 뒤에는 이 화면이 연결되지 않아요.')) return;
@@ -8639,7 +8682,7 @@ select.gin { padding: 0 4px 0 8px; }
     document.title = 'LMS Agent (꺼짐)';
     document.body.replaceChildren(h('main', { style: 'max-width:560px;margin:18vh auto 0;padding:0 16px' },
       h('h1', { class: 'sec-h', style: 'font-size:24px' }, '앱을 껐어요'),
-      h('p', { class: 'help', style: 'margin-top:8px' }, '이 탭은 닫아도 돼요. 다시 열려면 LMS Agent를 실행하세요. ‘컴퓨터를 켜면 앱 열기’를 켜 두었다면 다음 로그인 때 저절로 열려요.')));
+      h('p', { class: 'help', style: 'margin-top:8px' }, '이 창은 닫아도 돼요. 다시 쓰려면 바탕화면 바로가기를 누르거나 LMS Agent를 실행하세요. ‘컴퓨터를 켜면 앱 열기’를 켜 두었다면 다음 로그인 때 저절로 켜져요.')));
   }
   function setAutostart(enabled, ob) {
     if (asBusy) return;
@@ -8651,7 +8694,7 @@ select.gin { padding: 0 4px 0 8px; }
       asBusy = false;
       asBrowser = null;
       applyState(s);
-      toast(!enabled ? '컴퓨터를 켤 때 앱 열기를 껐어요' : ob ? 'PC에 로그인하면 앱을 켜고 이 화면을 열어요' : 'PC에 로그인하면 앱을 창 없이 켜 둬요');
+      toast(!enabled ? '컴퓨터를 켤 때 앱 열기를 껐어요' : ob ? 'PC에 로그인하면 앱을 켜고 화면도 열어요' : 'PC에 로그인하면 앱을 창 없이 켜 둬요');
     }, (err) => {
       asBusy = false;
       asBrowser = null;
@@ -9072,14 +9115,66 @@ select.gin { padding: 0 4px 0 8px; }
     const u = upd();
     const to = u.updated && u.updated.to ? String(u.updated.to) : String(list[0].version);
     const from = u.updated && u.updated.from ? String(u.updated.from) : '';
-    $('changes-desc').textContent = (from ? 'v' + from + '에서 ' : '') + verRo(to) + ' 업데이트했어요. 마감·결정 기록은 그대로예요.' +
-      (list.length > 1 ? ' 건너뛴 버전까지 ' + list.length + '개 버전의 바뀐 점이에요.' : '');
-    $('changes-body').replaceChildren(...chgEntries(list, u.current));
+    // 쓰는 방법이 바뀐 버전이면(계약 31-6) 전/이제 비교와 고르기를 먼저 보이고, 기능 목록은 접어 둔다
+    const g = list.map((e) => e.guide).find((x) => x && Array.isArray(x.rows) && x.rows.length) || null;
+    const pick = g && g.id === 'launch' ? launchPick() : null;
+    $('changes-title').textContent = g ? '업데이트 완료 — 쓰는 방법 안내' : '업데이트 완료 — 바뀐 점';
+    $('changes-desc').textContent = (from ? 'v' + from + '에서 ' : '') + verRo(to) + ' 업데이트했어요.' + (g ? '' : ' 마감·결정 기록은 그대로예요.' +
+      (list.length > 1 ? ' 건너뛴 버전까지 ' + list.length + '개 버전의 바뀐 점이에요.' : ''));
+    chg.pick = pick;
+    $('changes-body').replaceChildren(...(g ? [guideBlock(g), pick ? pick.el : null,
+      h('details', { class: 'group guide-more' }, h('summary', null, '그 밖에 바뀐 점 보기'), h('div', { class: 'group-body' }, chgEntries(list, u.current)))].filter(Boolean)
+      : chgEntries(list, u.current)));
+    $('changes-ok').textContent = pick ? '이대로 시작하기' : '확인';
+    $('changes-ok').disabled = false;
+    $('changes-later').hidden = !pick;
+    $('changes-err').hidden = true;
     chg.opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
     d.showModal();
-    $('changes-ok').focus();
+    (g ? $('changes-title') : $('changes-ok')).focus();      // 안내는 처음부터 읽게(단추에 초점을 두면 아래로 밀려 내려간다)
+    d.scrollTop = 0;
   }
-  $('changes-ok').addEventListener('click', () => $('changes-dlg').close());
+  // 전에는 → 이제는. 트레이 아이콘이 없는 OS·실행 방식이면 plain 문구로
+  function guideBlock(g) {
+    const tray = !!(state.app && state.app.tray);
+    return h('section', { class: 'guide', 'aria-labelledby': 'guide-h' },
+      h('h3', { id: 'guide-h' }, String(g.title || '쓰는 방법이 바뀌었어요')),
+      g.intro ? h('p', { class: 'help', style: 'margin-top:4px' }, String(g.intro)) : null,
+      h('table', { class: 'guide-table' },
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('span', { class: 'sr-only' }, '하는 일')), h('th', { scope: 'col' }, '전에는'), h('th', { scope: 'col' }, '이제는'))),
+        h('tbody', null, g.rows.map((r) => h('tr', null, h('th', { scope: 'row' }, String(r.what)), h('td', { class: 'was' }, String(r.before || '')),
+          h('td', null, String(tray ? r.after : r.plain || r.after)))))));
+  }
+  const OPEN_MODES = [['app', '앱 창', '주소창 없는 별도 창이라 앱처럼 쓸 수 있어요'], ['browser', '브라우저 탭', '지금까지처럼 쓰던 브라우저의 탭으로 열어요']];
+  function launchPick() {
+    const A = state.app && typeof state.app === 'object' ? state.app : null;
+    if (!A || state.demo) return null;
+    const radios = OPEN_MODES.map(([v, name, why]) => {
+      const input = h('input', { type: 'radio', name: 'guide-open', value: v, checked: v === 'app' });
+      return { input, el: h('label', { class: 'toggle' }, input, h('span', null, h('b', null, name + (v === 'app' ? ' (추천)' : '')), h('small', null, why))) };
+    });
+    const sc = A.shortcuts || {};
+    const box = sc.supported && !sc.desktop ? h('input', { type: 'checkbox', checked: true }) : null;
+    return { box, mode: () => (radios.find((r) => r.input.checked) || radios[0]).input.value,
+      el: h('fieldset', { class: 'guide-pick' }, h('legend', null, '다음부터 화면을 어떻게 열까요?'), radios.map((r) => r.el),
+        box ? h('label', { class: 'toggle' }, box, h('span', null, h('b', null, '바탕화면에 바로가기 만들기'), h('small', null, '언제든 설정 → 앱 실행에서 지우거나 바꿀 수 있어요'))) : null) };
+  }
+  $('changes-later').addEventListener('click', () => { $('changes-dlg').close(); toast('설정 → 앱 실행에서 언제든 고를 수 있어요. 그때까지는 지금처럼 열려요.'); });
+  $('changes-ok').addEventListener('click', () => {
+    const p = chg.pick;
+    if (!p) { $('changes-dlg').close(); return; }
+    const mode = p.mode();
+    const btn = $('changes-ok');
+    btn.disabled = true;
+    post('/api/app/open-in', { mode })
+      .then((s) => (p.box && p.box.checked ? post('/api/app/shortcut', { place: 'desktop', enabled: true }) : s))
+      .then((s) => {
+        chg.pick = null;
+        $('changes-dlg').close();
+        applyState(s);
+        toast(mode === 'app' ? '다음에 열 때부터 앱 창으로 열려요. 설정 → 앱 실행에서 바꿀 수 있어요.' : '지금까지처럼 브라우저 탭으로 열려요. 설정 → 앱 실행에서 바꿀 수 있어요.');
+      }, (e) => { btn.disabled = false; $('changes-err').textContent = e.message; $('changes-err').hidden = false; });
+  });
   $('changes-dlg').addEventListener('close', () => {
     const o = chg.opener;
     chg.opener = null;
@@ -9539,6 +9634,16 @@ select.gin { padding: 0 4px 0 8px; }
       steps.appendChild(need.b.enabled ? step(2, true, null, '백그라운드 동기화 켜짐')
         : step(2, false, h('button', { type: 'button', class: 'btn btn-line btn-sm', 'data-key': 'ho-bg', on: { click: () => { hideHandoff(); goSettings('pane-bg', '#bg-enabled'); } } }, '백그라운드 동기화 켜기'),
           sup ? null : state.demo ? '데모에서는 꺼져 있어요' : 'Windows에서만 돼요'));
+    }
+    const hs = state.app && state.app.shortcuts;
+    if (hs && hs.supported) {
+      const li = step(steps.children.length + 1, !!hs.desktop, hs.desktop ? null : h('button', { type: 'button', class: 'btn btn-line btn-sm', 'data-key': 'ho-shortcut', on: { click: (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        post('/api/app/shortcut', { place: 'desktop', enabled: true }).then((s) => { applyState(s); li.replaceWith(step(steps.children.length, true, null, '바탕화면에 바로가기를 만들었어요')); },
+          (err) => { b.disabled = false; toast(err.message); });
+      } } }, '바탕화면에 바로가기 만들기'), hs.desktop ? '바탕화면 바로가기 있음' : null);
+      steps.appendChild(li);
     }
     $('handoff-body').textContent = '구글 캘린더를 연결하고 백그라운드 동기화를 켜 두면, 신규 마감이 알아서 휴대폰 캘린더까지 들어가요. 둘 다 설정에서 직접 켜요.';
     $('handoff-pm').replaceChildren(mascot('start', 48, { slot: 'handoff' }));

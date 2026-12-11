@@ -45,6 +45,8 @@ class App:
         self.syncing = False
         self.sync_error: str | None = None
         self.sync_retrying = False    # 켤 때 동기화가 실패해 잠시 뒤 다시 하려고 기다리는 중(화면이 천천히 다시 읽는다)
+        self.tray = None              # 트레이 아이콘(Windows, 콘솔이 없을 때만 — 계약 31-3)
+        self.stopping = False         # 끄거나 다시 켜는 중(그 일을 하는 스레드가 프로세스를 끝낸다)
         self.session_gen = 0          # 로그인·로그아웃마다 1씩: 그 전에 시작한 동기화는 저장하지 않는다
         for hook in router.init_hooks:
             hook(self, options)
@@ -251,13 +253,13 @@ def home_key(home: Path) -> str:
     return hashlib.sha256(os.path.normcase(str(Path(home).resolve())).encode("utf-8")).hexdigest()[:16]
 
 
-def already_running(home: Path, port: int, timeout: float = 3.0) -> bool:
-    """이 포트에 같은 데이터 폴더·같은 버전의 우리 앱이 켜져 있는지(로그인할 때 창 없이 켜진 앱 — 계약 30-6)."""
+def ping(home: Path, port: int, timeout: float = 3.0) -> dict | None:
+    """이 포트에 같은 데이터 폴더로 켜진 우리 앱이 있으면 {"app", "version", "home"}, 아니면 None(계약 30-6·31-1)."""
     if port == 0:
-        return False
+        return None
     try:                                 # 비어 있으면 바로 안다(닫힌 포트에 접속해 보면 Windows는 2초쯤 걸린다)
         _Server(("127.0.0.1", port), BaseHTTPRequestHandler).server_close()
-        return False
+        return None
     except OSError:
         pass
     try:
@@ -265,9 +267,14 @@ def already_running(home: Path, port: int, timeout: float = 3.0) -> bool:
         with opener.open(f"http://127.0.0.1:{port}/api/ping", timeout=timeout) as r:
             d = json.loads(r.read(2000).decode("utf-8"))
     except (OSError, ValueError, http.client.HTTPException):
-        return False
-    return isinstance(d, dict) and d.get("app") == "lms-agent" and d.get("version") == __version__ \
-        and d.get("home") == home_key(home)
+        return None
+    return d if isinstance(d, dict) and d.get("app") == "lms-agent" and d.get("home") == home_key(home) else None
+
+
+def already_running(home: Path, port: int, timeout: float = 3.0) -> bool:
+    """이 포트에 같은 데이터 폴더·같은 버전의 우리 앱이 켜져 있는지(로그인할 때 창 없이 켜진 앱)."""
+    d = ping(home, port, timeout)
+    return d is not None and d.get("version") == __version__
 
 
 def start_server(app: App, port: int = 8765) -> ThreadingHTTPServer:

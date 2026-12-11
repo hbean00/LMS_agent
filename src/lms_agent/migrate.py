@@ -45,6 +45,14 @@ def _container_shapes(data: dict) -> None:
     data.setdefault("update", {})
 
 
+@migration("0.9.0")
+def _keep_opening_in_a_tab(data: dict) -> None:
+    """0.9.0부터 화면은 앱 창으로 열리지만, 그 전부터 쓰던 사람은 스스로 고를 때까지 지금처럼 브라우저 탭으로 연다(계약 31-6)."""
+    s = data.get("settings")
+    if isinstance(s, dict) and "open_in" not in s and (data.get("last_sync") or data.get("cache")):
+        s["open_in"] = "browser"
+
+
 def stored_version(data: dict) -> str | None:
     v = data.get("app_version")
     return v if isinstance(v, str) and parse_version(v) else None
@@ -65,7 +73,20 @@ def _mark_reprocess(data: dict, old: str | None, current: str) -> None:
                          "by": "update"}
 
 
+def _mark_updated(data: dict, old: str | None, current: str) -> None:
+    """업데이트 뒤 한 번 보이는 '바뀐 점'과 안내(계약 31-6)를, 앱 안에서 누르지 않고 exe를 바꿔 넣거나 pip·git으로 올린 사람도 보게 한다."""
+    if old is None:
+        return
+    upd = data.get("update")
+    if not isinstance(upd, dict):      # 업데이트 확인을 꺼 두었거나 아직 한 적이 없으면 이 칸이 없다
+        upd = data["update"] = {}
+    applied = upd.get("applied")
+    if not (isinstance(applied, dict) and applied.get("version") == current):
+        upd["applied"] = {"version": current, "from": old, "at": iso(now_local()), "how": "manual"}
+
+
 ON_VERSION_CHANGE.append(_mark_reprocess)
+ON_VERSION_CHANGE.append(_mark_updated)
 
 
 def migrate(data: dict, current: str = __version__) -> list[str]:

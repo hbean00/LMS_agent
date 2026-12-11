@@ -3,7 +3,8 @@
     python -m pip install pyinstaller
     python scripts/build_exe.py
 
-더블클릭하면 화면이 열린다(인자 없이 실행 = serve).
+더블클릭하면 앱이 창 없이 켜지고 화면이 열린다(인자 없이 실행 = open, 계약 31-1).
+Windows는 콘솔 없는 프로그램으로 만든다 — 터미널 창이 뜨지 않고, 터미널에서 명령을 부르면 그 터미널에 붙어 출력한다(launch.attach_terminal).
 """
 import subprocess
 import sys
@@ -24,6 +25,7 @@ cmd = [
     "--add-data", f"{SRC / 'lms_agent' / 'web' / 'characters' / 'ku'}{sep}lms_agent/web/characters/ku",
     # 공개 루트 인증서 목록(Mozilla) — 운영체제 목록에 없는 학교 서버 루트도 확인하게(계약 17장)
     "--add-data", f"{SRC / 'lms_agent' / 'data'}{sep}lms_agent/data",
+    *(["--noconsole", "--icon", str(SRC / "lms_agent" / "data" / "app.ico")] if sys.platform == "win32" else []),
     "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"), "--specpath", str(ROOT / "build"),
     str(SRC / "lms_agent" / "__main__.py"),
 ]

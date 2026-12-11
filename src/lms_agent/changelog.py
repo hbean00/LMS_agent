@@ -18,6 +18,18 @@ def _key(v) -> tuple:
     return tuple(parts + [0] * (3 - len(parts)))
 
 
+def _guide(g) -> dict | None:
+    """쓰는 방법이 바뀐 버전의 안내(계약 31-6): {"id", "title", "intro", "rows": [{"what", "before", "after", "plain"?}]}.
+    plain = 트레이 아이콘이 없는 OS·실행 방식에서 after 대신 보일 말."""
+    if not isinstance(g, dict):
+        return None
+    rows = [{k: str(r[k])[:200] for k in ("what", "before", "after", "plain") if r.get(k)} for r in g.get("rows") or []
+            if isinstance(r, dict) and r.get("what") and r.get("after")][:8]
+    if not rows:
+        return None
+    return {"id": str(g.get("id") or ""), "title": str(g.get("title") or "")[:80], "intro": str(g.get("intro") or "")[:300], "rows": rows}
+
+
 @lru_cache(maxsize=1)
 def entries() -> tuple:
     """버전이 높은 것부터. 파일이 없거나 깨졌으면 빈 목록(화면은 '바뀐 점' 링크만 숨긴다)."""
@@ -31,7 +43,7 @@ def entries() -> tuple:
             continue
         items = [str(x)[:300] for x in e.get("items") or [] if str(x).strip()][:10]
         out.append({"version": str(e["version"]), "date": e.get("date"), "title": str(e.get("title") or "")[:80],
-                    "items": items})
+                    "items": items, "guide": _guide(e.get("guide"))})
     return tuple(sorted(out, key=lambda e: _key(e["version"]), reverse=True))
 
 

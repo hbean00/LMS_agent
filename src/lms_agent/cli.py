@@ -1,4 +1,5 @@
-"""명령어: lms-agent [serve|demo|setup|sync|list|grades-check|ask|update|export]. 인자 없이 실행하면 화면을 연다."""
+"""명령어: lms-agent [open|quit|serve|demo|setup|sync|list|grades-check|ask|update|export].
+인자 없이 실행하면 앱을 백그라운드로 켜고 화면을 연다(open, 계약 31-1)."""
 from __future__ import annotations
 
 import argparse
@@ -6,10 +7,9 @@ import getpass
 import sys
 import tempfile
 import time
-import webbrowser
 from pathlib import Path
 
-from . import __version__, core
+from . import __version__, appwindow, core, launch
 from .canvas import Canvas, CanvasError
 from .config import STATE_FILE, data_dir, is_configured, load_config, normalize_url, save_config
 from .ics import validate_ics
@@ -35,23 +35,161 @@ def _need_config(cfg: dict) -> None:
         sys.exit(2)
 
 
-def _run_server(app, port: int, open_browser: bool) -> None:
+def _open_ui(url: str, settings) -> None:
+    appwindow.open_ui(url, appwindow.mode_of(settings))
+
+
+def _run_server(app, port: int, open_browser: bool, home: Path | None = None) -> None:
+    """화면 서버를 켜고 끝날 때까지 기다린다. home을 주면(진짜 앱) 켜진 포트를 적어 두고, 콘솔이 없으면 트레이 아이콘을 띄운다."""
     from .server import serve_in_thread, start_server
 
     httpd = start_server(app, port)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     serve_in_thread(httpd)
-    _out(f"LMS Agent {__version__} 화면: {url}")
-    _out("이 창을 닫거나 Ctrl+C를 누르면 종료됩니다.")
+    _out(f"[{time.strftime('%Y-%m-%d %H:%M')}] LMS Agent {__version__} 화면: {url}")
+    if home is not None:
+        launch.mark_running(home, httpd.server_address[1], __version__)
+        if not launch.console_window():
+            app.tray = _make_tray(app, url)
+    if app.tray is None:
+        _out("이 창을 닫거나 Ctrl+C를 누르면 종료됩니다.")
     if open_browser:
-        webbrowser.open(url)
+        _open_ui(url, app.store.data.get("settings"))
     try:
+        if app.tray is not None and app.tray.run():
+            while app.stopping:          # 끄기·다시 켜기를 맡은 스레드가 저장을 마치고 프로세스를 끝낸다
+                time.sleep(0.2)
+            from .features.update import _stop_serving
+            _stop_serving(app)           # 윈도를 끄는 중 — 저장을 마치고 끝낸다
+            return
+        app.tray = None                  # 트레이를 못 쓰면 [앱 끄기]·lms-agent quit로 끈다
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
         _out("종료합니다.")
     finally:
         httpd.shutdown()
+        if home is not None:
+            launch.unmark_running(home)
+
+
+def _make_tray(app, url: str):
+    """트레이 아이콘과 메뉴(계약 31-3). Windows가 아니면 None."""
+    import threading
+
+    from . import tray
+    from .features.autostart import _quit_now, set_autostart
+    from .features.background import cached_status
+
+    if not tray.supported():
+        return None
+
+    def show():
+        _open_ui(url, app.store.data.get("settings"))
+
+    auto = [False]      # 마지막으로 안 자동 실행 상태 — 메뉴는 작업 스케줄러의 답을 기다리지 않는다
+
+    def look():
+        try:
+            auto[0] = bool(app.autostart_supported and cached_status(app, "app", app.autostart.status)["enabled"])
+        except Exception:   # noqa: BLE001 — 작업 스케줄러가 답하지 않으면 지난 상태 그대로
+            pass
+
+    def toggle():
+        if app.autostart_supported:
+            set_autostart(app, {"enabled": not auto[0]})
+            look()
+
+    def items():
+        threading.Thread(target=look, daemon=True).start()      # 다음에 열 때 맞게
+        busy = app.syncing
+        out = [tray.Item("LMS Agent 열기", show, default=True),
+               tray.Item("동기화하는 중…" if busy else "지금 동기화", None if busy or not is_configured(app.cfg) else app.sync_in_background)]
+        if app.updater.available():
+            out.append(tray.Item(f"신규 버전 v{app.updater.latest()} 보기", show))
+        return out + [tray.Item(None),
+                      tray.Item("컴퓨터를 켜면 앱 열기", toggle, checked=auto[0]),
+                      tray.Item(None), tray.Item("끄기", lambda: (app.quit or (lambda: _quit_now(app)))())]
+
+    from importlib import resources
+    try:
+        icon = Path(str(resources.files("lms_agent").joinpath("data/app.ico")))
+    except (OSError, TypeError):
+        icon = None
+    t = tray.Tray("LMS Agent", items, show, icon if icon and icon.is_file() else None)
+
+    def first_hint():
+        """처음 한 번: 창을 닫아도 계속 돈다는 것과 끄는 방법."""
+        if app.store.data["settings"].get("tray_hint"):
+            return
+        moved = bool(app.updater.status().get("changes"))     # 터미널 창에서 쓰다가 막 업데이트한 사람
+        title = "이제 검은 창 없이 여기서 돌아요" if moved else "LMS Agent가 켜졌어요"
+        for _ in range(40):
+            time.sleep(0.5)
+            if t.notify(title, "화면을 닫아도 계속 돌아요. 이 아이콘을 누르면 다시 열리고, 오른쪽 단추로 누르면 끌 수 있어요."):
+                break
+        else:
+            return
+        try:
+            with app.store.locked():
+                app.store.reload_if_changed()
+                app.store.data["settings"]["tray_hint"] = True
+                app.store.write()
+        except OSError:
+            pass
+    threading.Thread(target=look, daemon=True).start()
+    threading.Thread(target=first_hint, name="tray-hint", daemon=True).start()
+    return t
+
+
+def _saved_settings(home: Path) -> dict:
+    """state.json의 설정만 읽는다(켜진 앱의 창만 열 때 — 저장하지 않음)."""
+    import json
+    try:
+        s = json.loads((home / STATE_FILE).read_text("utf-8")).get("settings")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return s if isinstance(s, dict) else {}
+
+
+def cmd_open(args) -> None:
+    """앱 열기(인자 없이 실행했을 때): 켜져 있으면 창만 연다. 아니면 터미널에서는 백그라운드로 띄우고, 더블클릭·바로가기면 이 프로세스가 앱이 된다."""
+    from .updater import is_newer
+
+    home = data_dir()
+    run = launch.find_running(home, args.port)
+    if run and is_newer(__version__, run["version"]):     # 옛 버전이 켜져 있다 → 끄고 이 버전으로
+        _out(f"켜져 있던 v{run['version']}을 끄고 v{__version__}을 켜요…")
+        run = None if launch.quit_running(home, run["port"]) else run
+    fresh = run is None
+    if fresh:
+        if not launch.console_window():
+            cmd_serve(args)
+            return
+        launch.spawn_background(args.port, home)
+        run = launch.wait_running(home, args.port)
+        if run is None:
+            _out(f"앱이 켜지지 않았어요. 까닭은 {home / launch.LOG_NAME} 끝부분에 있어요. 터미널에서 바로 보려면: lms-agent serve")
+            sys.exit(1)
+    url = f"http://127.0.0.1:{run['port']}/"
+    if not args.no_browser:
+        _open_ui(url, _saved_settings(home))
+    _out(f"LMS Agent {run['version']}{'을 켰어요' if fresh else '이 이미 켜져 있어요'}: {url}")
+    if fresh:
+        _out("백그라운드에서 돌아요 — 이 터미널은 닫아도 돼요. 끄려면 화면의 설정 → 앱 실행 → [앱 끄기], 또는 lms-agent quit")
+
+
+def cmd_quit(args) -> None:
+    """켜진 앱 끄기."""
+    home = data_dir()
+    run = launch.find_running(home, args.port)
+    if run is None:
+        _out("켜져 있는 LMS Agent가 없어요.")
+        return
+    if not launch.quit_running(home, run["port"]):
+        _out("앱이 꺼지지 않았어요. 화면의 설정 → 앱 실행 → [앱 끄기]를 눌러 주세요.")
+        sys.exit(1)
+    _out("LMS Agent를 껐어요.")
 
 
 def cmd_serve(args) -> None:
@@ -65,7 +203,7 @@ def cmd_serve(args) -> None:
         url = f"http://127.0.0.1:{args.port}/"
         _out(f"LMS Agent가 이미 켜져 있어요: {url}")
         if not args.no_browser:
-            webbrowser.open(url)
+            _open_ui(url, _saved_settings(home))
         return
     store = _store(home)
     up = updater.Updater(store, home)
@@ -76,7 +214,7 @@ def cmd_serve(args) -> None:
     app.sync_in_background(retry=STARTUP_RETRY)  # 켤 때마다 바뀐 곳만 확인한다(로그인 직후 인터넷이 없으면 다시)
     start_open_sync(app)            # 켜 둔 동안 정해 둔 간격(기본 3시간)마다 다시
     start_background_checks(app)    # 새 버전 확인은 하루 한 번(설정에서 끌 수 있음, 계약 19장)
-    _run_server(app, args.port, not args.no_browser)
+    _run_server(app, args.port, not args.no_browser, home)
 
 
 def cmd_update(args) -> None:
@@ -460,6 +598,11 @@ def cmd_export(args) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    given = list(sys.argv[1:] if argv is None else argv)
+    if sys.stdout is None or sys.stderr is None:      # 콘솔 없는 exe·pythonw(계약 31-1)
+        command = next((a for a in given if not a.startswith("-")), "open")
+        if command in ("open", "serve") or not launch.attach_terminal():
+            launch.log_output(data_dir())
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(errors="replace")
@@ -468,11 +611,15 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="lms-agent", description="Canvas에서 마감이 안 보이는 과제까지 찾아 캘린더로 모아 줍니다.")
     p.add_argument("--version", action="version", version=f"lms-agent {__version__}")
     sub = p.add_subparsers(dest="cmd")
-    for name, fn, help_ in (("serve", cmd_serve, "화면 열기(기본)"), ("demo", cmd_demo, "가짜 데이터로 체험")):
+    for name, fn, help_ in (("open", cmd_open, "앱을 백그라운드로 켜고 화면 열기(기본)"), ("serve", cmd_serve, "이 터미널에서 앱 켜기(터미널을 닫으면 꺼짐)"),
+                            ("demo", cmd_demo, "가짜 데이터로 체험")):
         sp = sub.add_parser(name, help=help_)
         sp.add_argument("--port", type=int, default=8765)
         sp.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
         sp.set_defaults(fn=fn)
+    sp = sub.add_parser("quit", help="켜진 앱 끄기")
+    sp.add_argument("--port", type=int, default=8765)
+    sp.set_defaults(fn=cmd_quit)
     sp = sub.add_parser("setup", help="Canvas 주소와 토큰 설정")
     sp.add_argument("--url")
     sp.set_defaults(fn=cmd_setup)
@@ -504,10 +651,22 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("export", help="캘린더 파일(.ics) 저장")
     sp.add_argument("-o", "--output", default="lms-deadlines.ics")
     sp.set_defaults(fn=cmd_export)
-    args = p.parse_args(argv)
+    if not any(a in sub.choices for a in given) and not {"-h", "--help", "--version"} & set(given):
+        given = ["open"] + given        # 인자 없이(또는 --port·--no-browser만) 실행 = 앱 열기
+    args = p.parse_args(given)
     if not getattr(args, "fn", None):
-        args = p.parse_args(["serve"] + (argv or sys.argv[1:]))
-    args.fn(args)
+        p.print_help()
+        return
+    if args.fn not in (cmd_open, cmd_serve) or launch.console_window():
+        args.fn(args)
+        return
+    try:                        # 콘솔 없이 켜지는 앱: 오류를 볼 곳이 없으므로 기록하고 알린다
+        args.fn(args)
+    except Exception as e:      # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        launch.alert("LMS Agent를 켜지 못했어요", f"{e}\n\n자세한 내용: {data_dir() / launch.LOG_NAME}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

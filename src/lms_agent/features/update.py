@@ -12,7 +12,7 @@ import os
 import threading
 import time
 
-from .. import updater
+from .. import launch, updater      # launch는 exe를 바꾼 뒤에도 쓴다(그때는 신규 모듈을 불러오면 안 된다)
 from ..api import ApiError, router
 
 
@@ -118,13 +118,18 @@ def _argv(app) -> list[str]:
 
 
 def _stop_serving(app) -> None:
-    """포트를 비운다(새 프로세스가 같은 포트로 켜지게). 돌던 동기화가 저장을 마칠 때까지 잠깐 기다린다."""
+    """포트를 비운다(새 프로세스가 같은 포트로 켜지게). 돌던 동기화가 저장을 마칠 때까지 잠깐 기다린다.
+    트레이 아이콘은 먼저 지운다(그냥 끝내면 마우스를 올릴 때까지 남는다)."""
+    app.stopping = True
+    if app.tray is not None:
+        app.tray.stop()
     if app.lock.acquire(timeout=30):
         app.lock.release()
     httpd = getattr(app, "httpd", None)
     if httpd is not None:
         httpd.shutdown()
         httpd.server_close()
+    launch.unmark_running(app.home)
 
 
 def restart(app) -> None:

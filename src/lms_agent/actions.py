@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 
 from .api import ApiError, StateContext, router
+from .shortcut import LABELS as PLACES, PLACE_HELP
 
 # ---------------------------------------------------------------- 목록
 
@@ -37,7 +38,7 @@ CARDS = {"briefing": "브리핑 카드", "retro": "회고 카드", "report": "�
 VIEWS = {"dash": "대시보드", "inbox": "확인함", "semester": "학기", "courses": "과목", "grades": "성적",
          "materials": "자료", "settings": "설정"}
 PANES = {"account": "계정", "google": "구글 캘린더", "grades": "성적", "tour": "튜토리얼", "update": "업데이트",
-         "options": "캘린더에 넣을 것", "bg": "백그라운드 동기화", "autostart": "컴퓨터를 켜면 앱 열기",
+         "options": "캘린더에 넣을 것", "bg": "백그라운드 동기화", "autostart": "앱 실행",
          "materials": "첨부 자료", "ai": "AI 도움", "file": "캘린더 파일", "mascot": "캐릭터", "runs": "확인 기록"}
 TUTORIALS = {"tour": "튜토리얼 보기", "whatsnew": "달라진 점 보기"}
 
@@ -67,6 +68,7 @@ CATALOG: list[dict] = [
            {"enabled": "bool", "interval_hours": "1|3|6|12|24 (선택)"}, ("POST", "/api/background"), True),
     _entry("autostart", "컴퓨터를 켜면 앱 열기 켜기/끄기", {"enabled": "bool", "open_browser": "bool (선택)"},
            ("POST", "/api/autostart"), True),
+    _entry("shortcut", "바로가기 만들기/지우기", {"place": "|".join(PLACES), "enabled": "bool"}, ("POST", "/api/app/shortcut"), True),
     _entry("sync", "지금 동기화(전체 다시 확인)", {"full": "bool (선택)"}, ("POST", "/api/sync"), False),
     _entry("google_push", "구글 캘린더에 지금 반영", {}, ("POST", "/api/google/push"), False),
     _entry("gcal_read", "구글 캘린더의 다른 일정 보기 켜기/끄기", {"enabled": "bool"}, ("POST", "/api/google/read"), True),
@@ -220,6 +222,12 @@ def _v_autostart(store, p):
     return out
 
 
+def _v_shortcut(store, p):
+    if p.get("place") not in PLACES:
+        raise _Reject(PLACE_HELP)
+    return {"place": p["place"], "enabled": _bool(p, "enabled")}
+
+
 def _v_sync(store, p):
     full = _bool(p, "full", required=False)
     return {"full": True} if full else {}
@@ -366,6 +374,7 @@ def _v_tutorial(store, p):
 
 _VALIDATE = {
     "setting": _v_setting, "auto_download": _v_auto_download, "background": _v_background, "autostart": _v_autostart,
+    "shortcut": _v_shortcut,
     "sync": _v_sync, "google_push": _v_none, "gcal_read": _v_gcal_read, "gcal_refresh": _v_gcal_refresh,
     "course_mode": _v_course_mode, "item_decision": _v_item_decision,
     "item_submitted": _v_item_submitted, "update_check": _v_none, "update_apply": _v_none, "mascot": _v_mascot,
@@ -397,6 +406,8 @@ def title_of(store, aid: str, params: dict) -> str:
         if not p.get("enabled"):
             return "컴퓨터를 켜면 앱 열기 끄기"
         return "컴퓨터를 켜면 앱 열기 켜기" + (" (브라우저는 열지 않음)" if p.get("open_browser") is False else "")
+    if aid == "shortcut":
+        return f"{PLACES[p['place']]} 바로가기 {'만들기' if p.get('enabled') else '지우기'}"
     if aid == "sync":
         return "전체 다시 확인" if p.get("full") else "지금 동기화"
     if aid == "gcal_read":
@@ -525,6 +536,14 @@ _AUTOSTART = re.compile(r"자동\s*(?:실행|시작|켜기|켜짐|열기)|시작
                         r"로그인\s*(?:하면|할\s*때|시)|로그온|(?:윈도우|windows|맥|mac)\s*(?:를|가|이)?\s*(?:시작|켜|켤|부팅)|"
                         r"켤\s*때|켜면\s*(?:바로\s*)?(?:앱|lms|실행|열)|"
                         r"(?:앱|프로그램|lms\s*agent)\s*(?:을|를)?\s*자동으로|autostart|start\s*up|startup", re.I)
+# 바로가기(계약 31-5): '바탕화면에 바로가기 만들어줘', '시작 메뉴에 추가해줘', '바로가기 지워줘'
+_SC_WORD = re.compile(r"바로\s*가기|단축\s*아이콘|(?:바탕\s*화면|시작\s*메뉴)\S*\s*(?:앱\s*)?아이콘|shortcut", re.I)
+_SC_DESKTOP = re.compile(r"바탕\s*화면|데스크\s*(?:톱|탑)|desktop", re.I)
+_SC_MENU = re.compile(r"시작\s*메뉴|앱\s*목록|응용\s*프로그램|start\s*menu", re.I)
+_SC_ADD = re.compile(r"만들|추가|생성|넣|올려|등록|(?<![a-z])(?:make|create|add)(?![a-z])", re.I)
+_SC_DEL = re.compile(r"지워|지우|삭제|없애|제거|빼|치워|(?<![a-z])(?:remove|delete)(?![a-z])", re.I)
+_SC_NOT = re.compile(r"만들지\s*(?:마|말|않)|안\s*만들|필요\s*없|"           # 앱 바로가기가 아닌 말: 파일·과목·다른 사이트
+                     r"구글|google|캘린더|canvas|캔버스|파일|자료|첨부|과제|과목|강의|일정|마감|(?<!프로그램)(?<!프로그램 )폴더|단축키|키보드|방법|알려", re.I)
 _UPDATE_SETTING = re.compile(r"(?:새\s*버전|업데이트)\s*(?:자동\s*)?(?:확인|알림)", re.I)
 _EXPLICIT_TOGGLE = re.compile(r"켜|꺼|끄|끈|그만|안\s*(?:하|받)|하지\s*마|말아|해제", re.I)
 _REVIEW = re.compile(r"후보\s*알림|확인\s*알림|검토\s*알림|review\s*reminder", re.I)
@@ -577,7 +596,7 @@ _VIEW_WORDS = [
     ("dash", re.compile(r"대시\s*보드|홈|메인|첫\s*화면|dashboard", re.I)),
 ]
 _PANE_WORDS = [
-    ("google", _F_GOOGLE), ("bg", re.compile(r"백그라운드", re.I)), ("autostart", _AUTOSTART),
+    ("google", _F_GOOGLE), ("bg", re.compile(r"백그라운드", re.I)), ("autostart", _AUTOSTART), ("autostart", _SC_WORD),
     ("update", re.compile(r"업데이트|버전", re.I)), ("mascot", _MASCOT), ("ai", _F_AI),
     ("account", re.compile(r"계정|로그인|토큰", re.I)), ("materials", re.compile(r"첨부", re.I)),
     ("file", re.compile(r"캘린더\s*파일|ics", re.I)), ("runs", re.compile(r"확인\s*기록|실행\s*기록", re.I)),
@@ -595,7 +614,16 @@ def _is_command(msg: str) -> bool:
         return True
     if _QUESTION.search(msg):
         return False
-    return bool(_BARE.search(msg)) or bool(_gev_kind(msg.lower()))
+    return bool(_BARE.search(msg)) or bool(_gev_kind(msg.lower())) or bool(_shortcut_kind(msg.lower()))
+
+
+def _shortcut_kind(low: str) -> tuple[list[str], bool] | None:
+    """바로가기 명령: (자리 목록, 만들기인지) | None. 자리를 말하지 않으면 만들기는 바탕화면, 지우기는 둘 다 보여 주고 고르게."""
+    places = [k for k, rx in (("desktop", _SC_DESKTOP), ("menu", _SC_MENU)) if rx.search(low)]
+    remove = bool(_SC_DEL.search(low))
+    if _SC_NOT.search(low) or not (remove or _SC_ADD.search(low)) or not (_SC_WORD.search(low) or (places and not remove)):
+        return None
+    return places or (list(PLACES) if remove else ["desktop"]), not remove
 
 
 def _gev_kind(low: str) -> str | None:
@@ -737,6 +765,10 @@ def _intent(store, msg: str, low: str, course_id) -> tuple[list[dict], str | Non
         return ([_p("gcal_read", {"enabled": gev == "on"}, why)], None,
                 "처음 켤 때는 구글 동의(읽기 권한)가 필요해요 — 설정 → 구글 캘린더에서 직접 허락해 주세요." if gev == "on" else
                 "가져온 일정은 이 PC에서 지워요(구글 캘린더에는 그대로).")
+
+    sc = _shortcut_kind(low)                    # '바탕화면'의 '화면'을 화면 열기로 읽기 전에
+    if sc:
+        return [_p("shortcut", {"place": k, "enabled": sc[1]}, why) for k in sc[0]], None, None
 
     if _SCREEN.search(low):                     # '백그라운드 설정 열어줘' = 켜기가 아니라 그 칸 열기
         opened = _open_intent(store, msg, low, course_id, why)
@@ -959,6 +991,21 @@ def _r_autostart(app, p):
     return _done(msg, prev)
 
 
+def _r_shortcut(app, p):
+    where = PLACES[p["place"]]
+
+    def there():
+        return bool(((_section(app, "app") or {}).get("shortcuts") or {}).get(p["place"]))
+
+    prev = there()
+    _call(app, "/api/app/shortcut", p)
+    if prev == p["enabled"]:
+        msg = f"{where} 바로가기: 이미 {'있어요(지금 경로로 다시 맞췄어요)' if prev else '없어요'}"
+    else:
+        msg = f"{where}에 {'바로가기를 만들었어요' if p['enabled'] else '있던 바로가기를 지웠어요'}"
+    return _done(msg, {"place": p["place"], "enabled": prev, "set": p["enabled"]})
+
+
 def _r_sync(app, p):
     res = _call(app, "/api/sync", p)
     rep = (res or {}).get("report") or {}
@@ -1095,6 +1142,7 @@ def _r_checklist(app, p):
 
 _RUN = {
     "setting": _r_setting, "auto_download": _r_auto_download, "background": _r_background, "autostart": _r_autostart,
+    "shortcut": _r_shortcut,
     "sync": _r_sync, "google_push": _r_google_push, "gcal_read": _r_gcal_read, "gcal_refresh": _r_gcal_refresh,
     "course_mode": _r_course_mode, "item_decision": _r_item_decision,
     "item_submitted": _r_item_submitted, "update_check": _r_update_check, "update_apply": _r_update_apply,
@@ -1155,6 +1203,15 @@ def _u_autostart(app, u):
         body["open_browser"] = u["open_browser"]
     _call(app, "/api/autostart", body)
     return "컴퓨터를 켜면 앱 열기를 실행 전으로 되돌렸어요"
+
+
+def _u_shortcut(app, u):
+    place, enabled = u.get("place"), u.get("enabled")
+    if place not in PLACES or not isinstance(enabled, bool):
+        raise ApiError(400, "되돌릴 값이 올바르지 않아요")
+    _conflict(bool(((_section(app, "app") or {}).get("shortcuts") or {}).get(place)), u.get("set"))
+    _call(app, "/api/app/shortcut", {"place": place, "enabled": enabled})
+    return f"{PLACES[place]} 바로가기를 {'다시 만들었어요' if enabled else '다시 지웠어요'}"
 
 
 def _u_gcal_read(app, u):
@@ -1239,6 +1296,7 @@ def _u_checklist(app, u):
 
 _UNDO = {
     "setting": _u_setting, "auto_download": _u_auto_download, "background": _u_background, "autostart": _u_autostart,
+    "shortcut": _u_shortcut,
     "gcal_read": _u_gcal_read, "course_mode": _u_course_mode, "item_decision": _u_item_decision, "item_submitted": _u_item_submitted,
     "mascot": _u_mascot, "plan_apply": _u_plan_apply, "checklist_toggle": _u_checklist,
 }
@@ -1266,5 +1324,5 @@ def undo(app, p: dict) -> dict:
     return {"ok": True, "message": _UNDO[aid](app, u)}
 
 
-_PREV_KEY = {"setting": "value", "auto_download": "value", "gcal_read": "enabled", "course_mode": "mode", "item_decision": "decision",
+_PREV_KEY = {"shortcut": "enabled", "setting": "value", "auto_download": "value", "gcal_read": "enabled", "course_mode": "mode", "item_decision": "decision",
              "item_submitted": "submitted", "mascot": "choice"}

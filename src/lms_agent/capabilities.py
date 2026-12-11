@@ -54,13 +54,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .api import ApiError, StateContext, router
+from .shortcut import LABELS as SHORTCUT_PLACES
 
 AREAS = ("settings", "items", "courses", "grades", "calendar", "materials", "plan", "checklist", "coach", "app",
          "notify", "account", "ai")
 TIERS = ("direct", "confirm", "refuse")
 AREA_NAMES = {"settings": "설정", "items": "마감·항목", "courses": "과목", "grades": "성적", "calendar": "구글 캘린더",
               "materials": "첨부 자료", "plan": "공부 계획", "checklist": "체크리스트", "coach": "코치 카드",
-              "app": "앱(동기화·백그라운드·자동 실행·업데이트·캐릭터)", "notify": "알림·소식", "account": "계정(직접)",
+              "app": "앱(동기화·백그라운드·자동 실행·바로가기·업데이트·캐릭터)", "notify": "알림·소식", "account": "계정(직접)",
               "ai": "AI 설정(직접)"}
 
 
@@ -1373,7 +1374,7 @@ _cap("materials.open", "materials", "자료 폴더(또는 받은 파일) 열기"
      build=_b_open, undoable=False, message=_m_open)
 
 
-# ================================================================ 능력 — 앱(동기화·백그라운드·자동 실행·업데이트·캐릭터)
+# ================================================================ 능력 — 앱(동기화·백그라운드·자동 실행·바로가기·업데이트·캐릭터)
 
 INTERVALS = [1, 3, 6, 12, 24]
 
@@ -1473,6 +1474,51 @@ _cap("app.autostart", "app", "컴퓨터를 켜면 앱 열기(OS 등록) 켜기/�
      tier="confirm", build=_b_auto, preview=_p_auto, side=(_auto_now, _auto_restore),
      message=lambda app, p, res: ("컴퓨터를 켜면 앱이 열리게 했어요. 다음 로그인부터 적용돼요" if p["enabled"]
                                   else "컴퓨터를 켜도 앱이 저절로 열리지 않게 했어요"))
+
+
+# 바로가기(계약 31-5): 파일이 앱 밖에 있어 되돌리기는 _SIDE로(만들었으면 지우고, 지웠으면 다시 만든다)
+def _sc_now(app) -> dict:
+    st = (_section(app, "app") or {}).get("shortcuts") or {}
+    return {k: bool(st.get(k)) for k in SHORTCUT_PLACES}
+
+
+def _b_shortcut(app, p):
+    if not getattr(app, "shortcuts_supported", False):
+        raise ValueError("여기서는 바로가기를 만들 수 없어요(데모에서는 꺼져 있어요)")
+    return "/api/app/shortcut", {"place": p["place"], "enabled": p["enabled"]}
+
+
+def _p_shortcut(app, p):
+    return [{"label": f"{SHORTCUT_PLACES[p['place']]} 바로가기", "before": "있음" if _sc_now(app)[p["place"]] else "없음",
+             "after": "있음" if p["enabled"] else "없음"}]
+
+
+def _sc_restore(app, st):
+    now = _sc_now(app)
+    for place in SHORTCUT_PLACES:
+        want = bool((st or {}).get(place))
+        if now[place] != want:
+            _call(app, "/api/app/shortcut", {"place": place, "enabled": want})
+
+
+_cap("app.shortcut", "app", f"바탕화면·{SHORTCUT_PLACES['menu']} 바로가기 만들기/지우기", ("POST", "/api/app/shortcut"),
+     {"place": P("enum", "바로가기를 둘 곳", enum=list(SHORTCUT_PLACES), labels=SHORTCUT_PLACES),
+      "enabled": P("bool", "만들기(true)/지우기(false)")},
+     build=_b_shortcut, preview=_p_shortcut, side=(_sc_now, _sc_restore),
+     message=lambda app, p, res: f"{SHORTCUT_PLACES[p['place']]}에 {'바로가기를 만들었어요' if p['enabled'] else '있던 바로가기를 지웠어요'}")
+
+OPEN_IN = {"app": "앱 창", "browser": "브라우저 탭"}
+
+
+def _p_open_in(app, p):
+    now = (_section(app, "app") or {}).get("open_in")
+    return [{"label": "앱을 여는 방식", "before": OPEN_IN.get(now, OPEN_IN["app"]), "after": OPEN_IN[p["mode"]]}]
+
+
+_cap("app.open_in", "app", "앱을 여는 방식(앱 창·브라우저 탭)", ("POST", "/api/app/open-in"),
+     {"mode": P("enum", "여는 방식", enum=list(OPEN_IN), labels=OPEN_IN)},
+     build=lambda app, p: ("/api/app/open-in", {"mode": p["mode"]}), preview=_p_open_in,
+     message=lambda app, p, res: f"다음부터 {OPEN_IN[p['mode']]}으로 열어요")
 
 
 def _m_update_check(app, p, res):

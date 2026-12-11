@@ -39,7 +39,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import __version__, changelog, net
+from . import __version__, changelog, launch, net
 from .config import CONFIG_FILE, STATE_FILE
 from .timeutil import iso, now_local, parse_iso
 
@@ -347,10 +347,11 @@ def _spawn_detached(argv: list[str], flags: int) -> None:
 
 
 def relaunch(argv: list[str]) -> None:
-    """지금 프로세스를 끝내고 argv로 다시 켠다. POSIX는 exec(같은 터미널·같은 PID), Windows는 새 콘솔 창.
-    돌아오지 않는다(실패하면 OSError)."""
+    """지금 프로세스를 끝내고 argv로 다시 켠다. POSIX는 exec(같은 터미널·같은 PID), Windows는 터미널에서 돌던 것이면 새 콘솔 창,
+    창 없이 돌던 것이면(계약 31-1) 창 없이. 돌아오지 않는다(실패하면 OSError)."""
     if os.name == "nt":
-        _spawn_detached(argv, getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        _spawn_detached(argv, getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if launch.console_window()
+                        else getattr(subprocess, "DETACHED_PROCESS", 0))
         os._exit(0)
     os.execve(argv[0], argv, clean_env())
 

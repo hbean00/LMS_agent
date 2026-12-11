@@ -688,7 +688,7 @@ def test_second_start_finds_the_running_app(no_client, tmp_path, monkeypatch, ca
         monkeypatch.undo()
         monkeypatch.setenv("LMS_AGENT_HOME", str(no_client))
         opened = []
-        monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+        monkeypatch.setattr(cli.appwindow, "open_ui", lambda url, mode: opened.append(url))
         monkeypatch.setattr(cli, "_run_server", lambda *a: pytest.fail("앱을 하나 더 켰습니다"))
         cli.main(["serve", "--port", str(app.port)])
         assert opened == [f"http://127.0.0.1:{app.port}/"] and "이미 켜져" in capsys.readouterr().out
