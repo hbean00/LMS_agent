@@ -110,7 +110,7 @@ def _run(app, job: dict, cid, key, names) -> None:
                 runs.extend(r for r in new_runs if r not in runs)
                 del runs[:-agent_cli.RUN_LOG_KEEP]
             store.write()
-        msg = (f"파일 {res['total']}개 중 {len(res['keys'])}개를 봤어요 — 점수를 찾은 파일 {res['found']}개"
+        msg = (f"AI가 파일 {res['total']}개 중 {len(res['keys'])}개를 봤어요 — 점수를 찾은 파일 {res['found']}개"
                + (f", 멈춘 이유: {res['error']}" if res.get("error") else ""))
         aiscores.update_job(store, status="done", finished_at=iso(now_local()), total=res["total"],
                             done=len(res["keys"]), found=res["found"], none=res["none"], failed=res["failed"],

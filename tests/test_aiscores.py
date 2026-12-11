@@ -7,6 +7,7 @@ from __future__ import annotations   # 파이썬 3.9에서도 `X | None` 표기�
 import json
 import re
 import subprocess
+import threading
 import types
 
 import pytest
@@ -497,6 +498,24 @@ def test_background_merge_keeps_user_changes_made_meanwhile(app, store, no_rules
     disk = Store(store.path)
     assert disk.data["grade_links"][CID]["pdf:other"]["component"] == "Final exam"
     assert disk.data["ai_scores"][f"{CID}:cf5"]["results"]
+
+
+@pytest.mark.parametrize("first", ["work", "answer"])
+def test_capability_message_either_way(app, store, no_rules, monkeypatch, first):
+    """찾기가 답보다 먼저 끝나도(빠른 PC·느린 CI) 늦게 끝나도 무엇을 했는지 말한다 — v0.9.0 태그의 CI에서 여기서 갈렸다."""
+    from lms_agent.features import aiscores as feat
+    gate = threading.Event()
+    p = C.plan(app, "grades.ai_lookup", {"course": "신호와 시스템"})
+    state = app.state
+    if first == "work":
+        monkeypatch.setattr(app, "state", lambda: (feat.wait(app), state())[1])
+    else:
+        ask = aiscores.lookup
+        monkeypatch.setattr(aiscores, "lookup", lambda *a, **k: (gate.wait(10), ask(*a, **k))[1])
+    res = C.run(app, p)
+    gate.set()
+    assert feat.wait(app) and res["ok"]
+    assert ("개를 봤어요" in res["message"]) == (first == "work") and "AI" in res["message"]
 
 
 def test_capability_plan_and_run(app, store, no_rules):
